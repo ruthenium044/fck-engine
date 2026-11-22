@@ -27,6 +27,7 @@ typedef enum chartype
 {
 	// TECHNICALLY only alpha, digit and alnum need to be strict flags...
 
+	// MAYBE treating none as space is the way to go.
 	chartype_none           = 0,                               // I think asserting on NONE is ok (0–8 | 14–31 | (127))
 	chartype_space          = 1 << 0,                          // 9-13 | 32
 	chartype_digit          = 1 << 1,                          // 48–57
@@ -253,7 +254,6 @@ typedef struct token_keyword_entry
 {
 	const char        *raw;
 	fckc_size_t        len;
-	int                hash;
 	token_keyword_type type;
 } token_keyword_entry;
 // Unsure about the size, but meh
@@ -432,6 +432,7 @@ void symbol_to_token(char *cursor, fckc_size_t *out_len, token_punctuator_type *
 {
 	// TODO: THIS FUNCTION CANNOT FAIL! The hash table is wayyyy to short for that
 	// This method here relies on having a perfect set ENTERING this function
+	// If we get symbols in here that we do not have a branch for, we are properly fucked!
 
 	// TODO: Range check, but we can also just add a little buffer at the end of source for some convenience :)
 	// stand-alone only symbols
@@ -938,30 +939,28 @@ static void register_keyword(const char *str, token_keyword_type type)
 	fckc_u64    hash = fck_hash(str, len);
 	fckc_u64    slot = hash % fck_arraysize(keyword_table);
 
-	while (keyword_table[slot].hash != 0)
+	while (keyword_table[slot].raw != NULL)
 	{
 		slot = (slot + 1) % fck_arraysize(keyword_table);
 	}
 
 	keyword_table[slot].raw  = str;
 	keyword_table[slot].len  = len;
-	keyword_table[slot].hash = hash;
 	keyword_table[slot].type = type;
 }
 
 static const token_keyword_entry *find_keyword(fckc_u64 hash, const char *value, fckc_size_t len)
 {
 	fckc_u64 slot = hash % fck_arraysize(keyword_table);
-	while (keyword_table[slot].hash != 0)
+	while (keyword_table[slot].raw != 0)
 	{
-		if (keyword_table[slot].hash == hash)
+
+		const token_keyword_entry *item = keyword_table + slot;
+		if (item->len == len && memcmp(item->raw, value, len) == 0)
 		{
-			const token_keyword_entry *item = keyword_table + slot;
-			if (item->len == len && memcmp(item->raw, value, len) == 0)
-			{
-				return &keyword_table[slot];
-			}
+			return &keyword_table[slot];
 		}
+
 		slot = (slot + 1) % fck_arraysize(keyword_table);
 	}
 	return NULL;
@@ -1709,6 +1708,8 @@ xtoken *generate_tokens_simd_v3(char *source)
 
 	const fckc_i128 mask_underscore = fck_simd_i128_set1_i8('_');
 	const fckc_i128 mask_dot        = fck_simd_i128_set1_i8('.');
+	const fckc_i128 mask_plus       = fck_simd_i128_set1_i8('+');
+	const fckc_i128 mask_minus      = fck_simd_i128_set1_i8('-');
 
 	const fckc_i128 mask_space = fck_simd_i128_set1_i8(chartype_space);
 	const fckc_i128 mask_digit = fck_simd_i128_set1_i8(chartype_digit);
@@ -1766,7 +1767,12 @@ xtoken *generate_tokens_simd_v3(char *source)
 			int digits;
 			int puncts;
 			int underscores;
+
+			// Used for numbers, might make sense to re-use them for symbols later
 			int dots;
+			int plus;
+			int minus;
+
 			int newlines;
 			int double_quotes;
 			int single_quotes;
@@ -1776,7 +1782,7 @@ xtoken *generate_tokens_simd_v3(char *source)
 		} chunk;
 
 		const fckc_i128 original[] = {
-			fck_simd_i128_load(cursor + 0),
+			fck_simd_i128_loadu(cursor + 0),
 			fck_simd_i128_loadu(cursor + 1),
 			fck_simd_i128_loadu(cursor + 2),
 		};
@@ -1880,7 +1886,11 @@ xtoken *generate_tokens_simd_v3(char *source)
 		chunk.puncts      = compute_flag_mask(chars, mask_punct);
 		chunk.underscores = fck_simd_i128_movemask_i8(fck_simd_i128_cmpeq_i8(original[0], mask_underscore));
 		chunk.dots        = fck_simd_i128_movemask_i8(fck_simd_i128_cmpeq_i8(original[0], mask_dot));
-		chunk.newlines    = fck_simd_i128_movemask_i8(newlines);
+
+		chunk.plus  = fck_simd_i128_movemask_i8(fck_simd_i128_cmpeq_i8(original[0], mask_plus));
+		chunk.minus = fck_simd_i128_movemask_i8(fck_simd_i128_cmpeq_i8(original[0], mask_minus));
+
+		chunk.newlines = fck_simd_i128_movemask_i8(newlines);
 
 		// If all of this is faster, I deserve a cookie
 		chunk.double_quotes        = fck_simd_i128_movemask_i8(double_quotes);
@@ -1890,14 +1900,23 @@ xtoken *generate_tokens_simd_v3(char *source)
 		chunk.block_comment_ends   = fck_simd_i128_movemask_i8(block_comment_ends);
 
 		// We handle these bad boys outside of puncts!
+		// TODO: Remove comments
 		chunk.puncts = chunk.puncts & ~chunk.double_quotes;
 		chunk.puncts = chunk.puncts & ~chunk.single_quotes;
+		// These sequences can never occur outside of comment-context, right?
+		chunk.puncts = chunk.puncts & ~chunk.line_comment_starts;
+		chunk.puncts = chunk.puncts & ~chunk.block_comment_starts;
+		chunk.puncts = chunk.puncts & ~chunk.block_comment_ends;
 
+		chunk.puncts = chunk.puncts | chunk.newlines;
 		{
 			// OHHH, I hate this. I hate this so much
 			const int identifier_characters = chunk.alphas | chunk.underscores | chunk.digits;
-			const int number_characters     = chunk.digits | chunk.alphas | chunk.underscores | chunk.dots;
-			const int token_starts          = chunk.alphas | chunk.digits | chunk.puncts | chunk.double_quotes | chunk.single_quotes;
+			const int number_characters     = chunk.digits | chunk.alphas | chunk.underscores | chunk.dots | chunk.plus | chunk.minus;
+			const int punct_characters      = chunk.puncts & ~chunk.underscores;
+
+			const int token_starts = chunk.alphas | chunk.digits | chunk.puncts | chunk.double_quotes | chunk.single_quotes |
+			                         chunk.line_comment_starts | chunk.block_comment_starts | chunk.block_comment_ends;
 
 			const int resume_mask = active;
 			int       mask        = token_starts & active;
@@ -1977,7 +1996,7 @@ xtoken *generate_tokens_simd_v3(char *source)
 				}
 
 				case tokenise_state_integer_or_decimal_number: {
-					// Holy shit. ALl this really sucks...
+					// Holy shit. All this really sucks...
 					int       smear    = is_new_token ? (bit - 1) : 0;
 					const int rest     = number_characters | smear;
 					const int consumed = (int)fck_lsocnt_u32(rest);
@@ -2012,8 +2031,15 @@ xtoken *generate_tokens_simd_v3(char *source)
 					break;
 				}
 				case tokenise_state_symbol: {
+					// We only care about ctype size for now.
+					static const fckc_u8 valid_symbol_chars[128] = {
+						['\n'] = 1, ['['] = 1, [']'] = 1, ['('] = 1, [')'] = 1, ['{'] = 1, ['}'] = 1, ['?'] = 1, [';'] = 1,
+						[':'] = 1,  [','] = 1, ['~'] = 1, ['.'] = 1, ['+'] = 1, ['-'] = 1, ['%'] = 1, ['*'] = 1, ['/'] = 1,
+						['^'] = 1,  ['&'] = 1, ['|'] = 1, ['!'] = 1, ['<'] = 1, ['>'] = 1, ['='] = 1, ['#'] = 1,
+					};
+
 					const int smear    = is_new_token ? (bit - 1) : 0;
-					const int rest     = chunk.puncts | smear;
+					const int rest     = punct_characters | smear;
 					const int consumed = (int)fck_lsocnt_u32(rest);
 
 					carry.has.punctuator = (consumed == 16);
@@ -2024,6 +2050,16 @@ xtoken *generate_tokens_simd_v3(char *source)
 						token_punctuator_type punct_type = token_punctuator_invalid;
 						for (char *at = raw; at < end;)
 						{
+							if (!valid_symbol_chars[*at])
+							{
+								// :(
+								punct_type             = token_punctuator_invalid;
+								const source_text text = source_text_from_string_length(at, 1);
+								fck_dynarr_add(result, token_create_punctuator(&text, punct_type));
+								at = at + 1;
+								continue;
+							}
+
 							fckc_size_t token_length = 0;
 							symbol_to_token(at, &token_length, &punct_type);
 
@@ -2033,9 +2069,8 @@ xtoken *generate_tokens_simd_v3(char *source)
 							at = at + token_length;
 						}
 
-						const int last_was_hash = punct_type == token_punctuator_hash;
-
-						directive = last_was_hash ? end - 1 : NULL;
+						directive = punct_type == token_punctuator_hash ? end - 1 : NULL;
+						directive = punct_type != token_punctuator_newline ? directive : NULL;
 					}
 
 					mask &= (~0U << consumed);
@@ -2045,20 +2080,27 @@ xtoken *generate_tokens_simd_v3(char *source)
 				case tokenise_state_line_comment: {
 					const int closing = (chunk.newlines | chunk.nulls) & (is_new_token ? (~0U << (index + 2)) : 0xFFFF);
 
+					const int         consumed = (int)fck_lszcnt_u32(closing) + 1;
+					const char       *end      = cursor + consumed;
+					const fckc_size_t len      = to_size_t(end - raw);
+
 					carry.has.line_comment = (closing == 0);
 					if (!carry.has.line_comment)
 					{
-						const int         consumed = (int)fck_lszcnt_u32(closing) + 1;
-						const char       *end      = cursor + consumed;
-						const fckc_size_t len      = to_size_t(end - raw);
-						os->io->log("%.*s", len, raw);
-						mask &= (~0U << consumed);
+						const source_text text = source_text_from_string_length(end - 1, 1);
+						fck_dynarr_add(result, token_create_punctuator(&text, token_punctuator_newline));
 					}
+
+					mask &= (~0U << consumed);
 					break;
 				}
 
 				case tokenise_state_block_comment: {
 					const int closing = (chunk.block_comment_ends | chunk.nulls) & (is_new_token ? (~0U << (index + 2)) : resume_mask);
+
+					const int         consumed = (int)fck_lszcnt_u32(closing) + 2;
+					const char       *end      = cursor + consumed;
+					const fckc_size_t len      = to_size_t(end - raw);
 
 					carry.has.block_comment = (closing == 0);
 					if (carry.has.block_comment)
@@ -2070,10 +2112,6 @@ xtoken *generate_tokens_simd_v3(char *source)
 					}
 					else
 					{
-						const int         consumed = (int)fck_lszcnt_u32(closing) + 2;
-						const char       *end      = cursor + consumed;
-						const fckc_size_t len      = to_size_t(end - raw);
-						os->io->log("%.*s", len, raw);
 						if (consumed > 16)
 						{
 							active = 0xFFFE;
@@ -2081,39 +2119,48 @@ xtoken *generate_tokens_simd_v3(char *source)
 						}
 						else
 						{
-							mask &= (~0U << consumed);
+							// const source_text text = source_text_from_string_length(end, 1);
+							// fck_dynarr_add(result, token_create_punctuator(&text, token_punctuator_newline));
 						}
 					}
+
+					mask &= (~0U << consumed);
 					break;
 				}
 
 				case tokenise_state_string_literal: {
 					const int closing = (chunk.double_quotes | chunk.nulls) & (is_new_token ? (~0U << (index + 1)) : 0xFFFF);
 
+					const int consumed = (int)fck_lszcnt_u32(closing) + 1;
+
 					carry.has.double_quote = (closing == 0);
 					if (!carry.has.double_quote)
 					{
-						const int         consumed = (int)fck_lszcnt_u32(closing) + 1;
-						const char       *end      = cursor + consumed;
-						const fckc_size_t len      = to_size_t(end - raw);
-						os->io->log("%.*s", len, raw);
-						mask &= (~0U << consumed);
+						const char       *end  = cursor + consumed;
+						const source_text text = source_text_from_string_string(raw, end);
+						fck_dynarr_add(result, token_create_constant(&text, token_constant_string));
 					}
+
+					mask &= (~0U << consumed);
 					break;
 				}
 
 				case tokenise_state_char_literal: {
 					const int closing = (chunk.single_quotes | chunk.nulls) & (is_new_token ? (~0U << (index + 1)) : 0xFFFF);
 
+					const int         consumed = (int)fck_lszcnt_u32(closing) + 1;
+					const char       *end      = cursor + consumed;
+					const fckc_size_t len      = to_size_t(end - raw);
+
 					carry.has.single_quote = (closing == 0);
 					if (!carry.has.single_quote)
 					{
-						const int         consumed = (int)fck_lszcnt_u32(closing) + 1;
-						const char       *end      = cursor + consumed;
-						const fckc_size_t len      = to_size_t(end - raw);
-						os->io->log("%.*s", len, raw);
-						mask &= (~0U << consumed);
+						const char       *end  = cursor + consumed;
+						const source_text text = source_text_from_string_string(raw, end);
+						fck_dynarr_add(result, token_create_constant(&text, token_constant_char));
 					}
+
+					mask &= (~0U << consumed);
 					break;
 				}
 
@@ -2151,10 +2198,10 @@ fckc_size_t tokens_generate(char *source, xtoken **tokens)
 
 	const fckc_size_t len = strlen(source);
 
-	generate_tokens_simd_v3(source);
+	*tokens = generate_tokens_simd_v3(source);
 	//*tokens = generate_tokens_simd(source, source + len);
 	// tokens_print(*tokens, fck_dynarr_count(*tokens));
 
-	*tokens = generate_tokens_from_source(source, source + len);
+	//*tokens = generate_tokens_from_source(source, source + len);
 	return fck_dynarr_count(*tokens);
 }

@@ -3,7 +3,7 @@
 
 #include <fckc_inttypes.h>
 
-#define fck_input_api_name "fck-input"
+#define fck_input_api_name    "fck-input"
 #define fck_input_source_name "fck-input-source"
 
 typedef enum fck_input_source_type
@@ -51,8 +51,8 @@ typedef struct fck_input_description
 // TODO: Revise - I hate the name, I hate the access, I hate quite a lot about this one
 // I do like unicode though
 typedef union fck_input_data {
-	float scalar;
-	float floats[2];
+	float    scalar;
+	float    floats[2];
 	fckc_u32 unicode;
 } fck_input_data;
 
@@ -63,8 +63,8 @@ typedef struct fck_input_event
 	fckc_u64 time;
 	fckc_u64 owner;
 
-	fck_input_data data;
-	struct fck_input_source *source;
+	fck_input_data                data;
+	struct fck_input_source      *source;
 	// Idk if id is better tbh
 	struct fck_input_description *description;
 
@@ -101,8 +101,8 @@ typedef struct fck_input_source
 
 typedef struct fck_input
 {
-	void (*add)(fck_input_source *source);
-	void (*remove)(fck_input_source *source);
+	void        (*add)(fck_input_source *source);
+	void        (*remove)(fck_input_source *source);
 	fckc_size_t (*sources)(fck_input_source ***source);
 	fckc_size_t (*events)(fck_input_event *events, fckc_size_t size);
 
@@ -127,7 +127,7 @@ typedef struct fck_input
  * NOTE: Is this worth it?*/
 #define fck_input_poll(input_or_source, event, body)                                                                                       \
 	{                                                                                                                                      \
-		fckc_size_t _##event##_count = 0;                                                                                                  \
+		fckc_size_t     _##event##_count = 0;                                                                                              \
 		fck_input_event _##event[32];                                                                                                      \
 		fck_input_event *(event) = NULL;                                                                                                   \
 		for (;;)                                                                                                                           \

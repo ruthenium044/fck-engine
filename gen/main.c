@@ -2370,12 +2370,16 @@ void init_keywords(void)
 	register_keyword("return", token_ignore);
 }
 
+int run_tokeniser_tests(const char* test_dir);
+
 int main(int argc, char **argv)
 {
 	init_keywords();
 
 	char buffer[4048];
 
+	run_tokeniser_tests("C:/Users/jukai/Documents/fck-engine/gen/cases");
+	return 0;
 	os->io->log("Generate...");
 
 #if defined(fck_gen_system_dir)
@@ -2402,14 +2406,14 @@ int main(int argc, char **argv)
 	kll_arena   *arena        = kll->arena->create(kll->system, 4096);
 	header      *headers      = fck_set_new(header, arena, 512);
 	compilation *compilations = fck_dynarr_new(compilation, arena, 512);
-	// const char  *issue        = "C:/Users/jukai/Documents/fck-engine/nuklear/src/nuklear_overview_demo.inl";
-	//{
-	//     const char *name   = skip_until_last(issue, '/');
-	//     header      target = {.path = issue, .name = name};
-	//     fck_set_add(headers, fck_hash(name, strlen(name)), target);
-	// }
-	setup_user(arena, path, &headers, &compilations);
-	// setup_system(arena, system, &headers);
+	 const char  *issue        = "C:/Users/jukai/Documents/fck-engine/nuklear/src/nuklear.h";
+	{
+	     const char *name   = skip_until_last(issue, '/');
+	     header      target = {.path = issue, .name = name};
+	     fck_set_add(headers, fck_hash(name, strlen(name)), target);
+	 }
+	//setup_user(arena, path, &headers, &compilations);
+	//setup_system(arena, system, &headers);
 
 	fckc_size_t it = fck_set_begin(headers);
 	while (fck_set_next(headers, it))

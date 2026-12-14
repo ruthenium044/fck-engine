@@ -2,11 +2,11 @@
 #define FCK_DYNARR_H_INCLUDED
 
 #ifndef FCK_KLL_H_INCLUDED
-#error kll.h not included before set
+#error kll.h not included before dynarr
 #endif // !FCK_KLL_H_INCLUDED
 
 #ifndef FCK_KLL_MALLOC_H_INCLUDED
-#error kll_malloc.h not included before set
+#error kll_malloc.h not included before dynarr
 #endif // !FCK_KLL_MALLOC_H_INCLUDED
 
 #include <fckc_inttypes.h>
@@ -14,6 +14,7 @@
 struct kll_allocator;
 
 // TODO: Align, add data for padding before, not after!
+// TODO: The names are shit. I do not like capacity, count and element_size anymore...
 typedef struct fck_dynarr_info
 {
 	struct kll_allocator *allocator;
@@ -24,11 +25,11 @@ typedef struct fck_dynarr_info
 
 // Ok, this is all a bit bs,
 // We should do a [-1] on the ptr to get the count... YES! YES! That is it.
-inline void            *fck_dynarr_alloc(struct kll_allocator *allocator, fckc_size_t element_size, fckc_size_t capacity);
-inline fck_dynarr_info *fck_dynarr_get_info(const void *ptr);
-inline void             fck_dynarr_free(void *ptr);
-inline fckc_size_t      fck_dynarr_count(const void *ptr);
-inline void             fck_dynarr_expand(void **ref_ptr, fckc_size_t element_size);
+static inline void            *fck_dynarr_alloc(struct kll_allocator *allocator, fckc_size_t element_size, fckc_size_t capacity);
+static inline fck_dynarr_info *fck_dynarr_get_info(const void *ptr);
+static inline void             fck_dynarr_free(void *ptr);
+static inline fckc_size_t      fck_dynarr_count(const void *ptr);
+static inline void             fck_dynarr_expand(void **ref_ptr, fckc_size_t element_size);
 
 #define fck_dynarr_new(type, allocator, size) (type *)fck_dynarr_alloc((struct kll_allocator *)(allocator), (sizeof(type)), (size))
 #define fck_dynarr_destroy(ptr)               fck_dynarr_free(ptr)

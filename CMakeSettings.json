@@ -1,4 +1,10 @@
 ﻿{
+  "environments": [
+    {
+      "NINJA_STATUS": "[%P%% %f/%t (%es %Es)] ->"
+
+    }
+  ],
   "configurations": [
     {
       "name": "x64-msvc-debug-asan",

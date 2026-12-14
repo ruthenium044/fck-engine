@@ -1,6 +1,8 @@
 #ifndef GEN_PARSER_H_INCLUDED
 #define GEN_PARSER_H_INCLUDED
 
+#include <fckc_inttypes.h>
+
 typedef enum syntax_kind
 {
 	syntax_invalid = 0,
@@ -74,5 +76,10 @@ typedef enum initializer_kind
 	initializer_designator_index, // [0] = ...
 } initializer_kind;
 
+struct kll_allocator;
+struct kll_arena;
+struct gen_entry;
+struct gen_database;
+int gen_parse(struct gen_database *gendb, const struct gen_entry *entry);
 
 #endif // !GEN_PARSER_H_INCLUDED

@@ -14,8 +14,10 @@
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
+
 #include <string.h>
 
+#include "gen_parser.h"
 #include "gen_tokeniser.h"
 
 typedef enum element_type
@@ -171,16 +173,16 @@ typedef struct text
 
 #define make_text(str) (text){"" str "", sizeof(str) - 1}
 
-typedef struct token
+typedef struct old_token
 {
 	text       value;
 	token_type type;
-} token;
+} old_token;
 
 typedef struct element
 {
 	// Might not need this later!
-	token      origin;
+	old_token  origin;
 	token_type type;
 	fckc_i32   is_unsigned;
 	union {
@@ -191,9 +193,9 @@ typedef struct element
 
 typedef struct constant
 {
-	text   name;
-	token *params;
-	token *tokens;
+	text       name;
+	old_token *params;
+	old_token *tokens;
 } constant;
 
 typedef struct header
@@ -201,7 +203,7 @@ typedef struct header
 	const char *name;
 	const char *path;
 
-	token *tokens;
+	old_token *tokens;
 } header;
 
 typedef struct compilation
@@ -209,7 +211,7 @@ typedef struct compilation
 	const char *name;
 	const char *path;
 
-	token *tokens;
+	old_token *tokens;
 } compilation;
 
 static fck_hash_int text_hash(text lhs)
@@ -527,11 +529,11 @@ static void replace_backslash(char *source)
 	}
 }
 
-static fckc_size_t tokens_push(token **tokens, token_type type, char *raw, fckc_size_t len)
+static fckc_size_t tokens_push(old_token **tokens, token_type type, char *raw, fckc_size_t len)
 {
 	if (raw && len > 0)
 	{
-		const token tok = {
+		const old_token tok = {
 			.type  = type,
 			.value = (text){raw, len},
 		};
@@ -543,7 +545,7 @@ static fckc_size_t tokens_push(token **tokens, token_type type, char *raw, fckc_
 	return 0;
 }
 
-static fckc_size_t symbol(fckc_size_t index, char *source, fckc_size_t total, token **tokens)
+static fckc_size_t symbol(fckc_size_t index, char *source, fckc_size_t total, old_token **tokens)
 {
 	char *current = source + index;
 	for (fckc_size_t offset = 0; offset < 2; offset++)
@@ -678,7 +680,7 @@ static fckc_size_t symbol(fckc_size_t index, char *source, fckc_size_t total, to
 	return index;
 }
 
-static fckc_size_t strip(fckc_size_t index, char *source, fckc_size_t total, char front, char back, token_type type, token **tokens)
+static fckc_size_t strip(fckc_size_t index, char *source, fckc_size_t total, char front, char back, token_type type, old_token **tokens)
 {
 	fck_assert(front == source[index]);
 
@@ -695,7 +697,7 @@ static fckc_size_t strip(fckc_size_t index, char *source, fckc_size_t total, cha
 	return index;
 }
 
-static fckc_size_t included_header_name(fckc_size_t index, char *source, fckc_size_t total, token **tokens)
+static fckc_size_t included_header_name(fckc_size_t index, char *source, fckc_size_t total, old_token **tokens)
 {
 	for (index = index + 1; index < total; index++)
 	{
@@ -727,7 +729,7 @@ static token_type classify_keyword(fckc_u64 hash)
 	return token_ignore;
 }
 
-static fckc_size_t number(fckc_size_t index, char *source, fckc_size_t total, token **tokens)
+static fckc_size_t number(fckc_size_t index, char *source, fckc_size_t total, old_token **tokens)
 {
 	fck_assert(isdigit(source[index]));
 
@@ -755,7 +757,7 @@ static fckc_size_t number(fckc_size_t index, char *source, fckc_size_t total, to
 	return index - 1;
 }
 
-static fckc_size_t identifier_or_keyword(fckc_size_t index, char *source, fckc_size_t total, token **tokens)
+static fckc_size_t identifier_or_keyword(fckc_size_t index, char *source, fckc_size_t total, old_token **tokens)
 {
 	fckc_size_t checkpoint = index;
 	for (; index < total; index++)
@@ -786,7 +788,7 @@ static fckc_size_t identifier_or_keyword(fckc_size_t index, char *source, fckc_s
 	return index - 1;
 }
 
-static fckc_size_t preprocessor(fckc_size_t index, char *source, fckc_size_t total, token **tokens)
+static fckc_size_t preprocessor(fckc_size_t index, char *source, fckc_size_t total, old_token **tokens)
 {
 	const char c = source[index];
 	fck_assert(c == '#');
@@ -920,9 +922,9 @@ static fckc_size_t preprocessor(fckc_size_t index, char *source, fckc_size_t tot
 	return total;
 }
 
-static token *prepare(char *source, fckc_size_t total)
+static old_token *prepare(char *source, fckc_size_t total)
 {
-	token *tokens = fck_dynarr_new(token, kll->system, 64);
+	old_token *tokens = fck_dynarr_new(old_token, kll->system, 64);
 
 	for (fckc_size_t index = 0; index < total; index++)
 	{
@@ -962,13 +964,13 @@ static token *prepare(char *source, fckc_size_t total)
 	return tokens;
 }
 
-static int is_function_pointer(const token *tokens, fckc_size_t begin, fckc_size_t semicolon)
+static int is_function_pointer(const old_token *tokens, fckc_size_t begin, fckc_size_t semicolon)
 {
 	int count = 0;
 	int stack = 0;
 	for (fckc_size_t index = begin; index < semicolon; index++)
 	{
-		const token *current = tokens + index;
+		const old_token *current = tokens + index;
 		if (current->type == token_paren_open)
 		{
 			stack = stack + 1;
@@ -987,11 +989,11 @@ static int is_function_pointer(const token *tokens, fckc_size_t begin, fckc_size
 	return count;
 }
 
-static fckc_size_t goto_bitfield(const token *tokens, fckc_size_t begin, fckc_size_t semicolon)
+static fckc_size_t goto_bitfield(const old_token *tokens, fckc_size_t begin, fckc_size_t semicolon)
 {
 	for (fckc_size_t index = begin; index < semicolon; index++)
 	{
-		const token *current = tokens + index;
+		const old_token *current = tokens + index;
 		if (current->type == token_colon)
 		{
 			return index + 1;
@@ -1000,13 +1002,13 @@ static fckc_size_t goto_bitfield(const token *tokens, fckc_size_t begin, fckc_si
 	return 0;
 }
 
-static void handle_segment(const token *tokens, fckc_size_t begin, fckc_size_t semicolon)
+static void handle_segment(const old_token *tokens, fckc_size_t begin, fckc_size_t semicolon)
 {
 	if (is_function_pointer(tokens, begin, semicolon))
 	{
 		return;
 	}
-	const token *end = tokens + semicolon;
+	const old_token *end = tokens + semicolon;
 	fck_assert(end->type == token_semicolon);
 	const fckc_size_t distance = semicolon - begin;
 	if (distance < 2)
@@ -1030,7 +1032,7 @@ static void handle_segment(const token *tokens, fckc_size_t begin, fckc_size_t s
 	{
 		const fckc_size_t inverted = distance - index - 1;
 		const fckc_size_t at       = inverted + begin;
-		const token      *current  = tokens + at;
+		const old_token  *current  = tokens + at;
 		if (current->type != token_newline)
 		{
 			printf("\t%.*s", (int)current->value.len, current->value.raw);
@@ -1039,19 +1041,19 @@ static void handle_segment(const token *tokens, fckc_size_t begin, fckc_size_t s
 	printf("\n");
 }
 
-static fckc_size_t handle_definition(const token *tokens, fckc_size_t index)
+static fckc_size_t handle_definition(const old_token *tokens, fckc_size_t index)
 {
 	fckc_size_t       checkpoint = index;
 	const fckc_size_t count      = fck_dynarr_count(tokens);
 	for (; index < count; index++)
 	{
-		const token *current = tokens + index;
+		const old_token *current = tokens + index;
 		switch (current->type)
 		{
 		case token_union:
 		case token_struct: {
 			const fckc_size_t next_idx = index + 1;
-			const token      *next     = tokens + next_idx;
+			const old_token  *next     = tokens + next_idx;
 			// The issue with all of this is, how much can be in between?
 			// Maybe blacklisting a bunch of keywords and as soon as a file has them it gets excluded from reflection
 			if (next->type == token_scope_open)
@@ -1063,7 +1065,7 @@ static fckc_size_t handle_definition(const token *tokens, fckc_size_t index)
 			if (next->type == token_identifier)
 			{
 				const fckc_size_t scope_open_idx = next_idx + 1;
-				const token      *scope_open     = tokens + scope_open_idx;
+				const old_token  *scope_open     = tokens + scope_open_idx;
 				if (scope_open->type == token_scope_open)
 				{
 					os->io->log("Nested %.*s %.*s", current->value.len, current->value.raw, next->value.len, next->value.raw);
@@ -1091,12 +1093,12 @@ static fckc_size_t handle_definition(const token *tokens, fckc_size_t index)
 	return index;
 }
 
-static fckc_size_t goto_newline(const token *tokens, fckc_size_t index)
+static fckc_size_t goto_newline(const old_token *tokens, fckc_size_t index)
 {
 	const fckc_size_t count = fck_dynarr_count(tokens);
 	for (; index < count; index++)
 	{
-		const token *current = tokens + index;
+		const old_token *current = tokens + index;
 		if (current->type == token_newline || current->type == token_end_of_file)
 		{
 			break;
@@ -1105,7 +1107,7 @@ static fckc_size_t goto_newline(const token *tokens, fckc_size_t index)
 	return index;
 }
 
-static token *parameter_list(kll_arena *arena, const token *begin, const token *end)
+static old_token *parameter_list(kll_arena *arena, const old_token *begin, const old_token *end)
 {
 	fckc_size_t count = end - begin;
 	if (count == 0)
@@ -1114,9 +1116,9 @@ static token *parameter_list(kll_arena *arena, const token *begin, const token *
 	}
 	// I think + 1 * 2 should be enough to aboid retriggering a growth... We will see later! :)
 	// Meh.
-	token *tokens = fck_set_new(token, arena, (count + 1) * 2);
+	old_token *tokens = fck_set_new(old_token, arena, (count + 1) * 2);
 
-	for (const token *current = begin; current != end; current++)
+	for (const old_token *current = begin; current != end; current++)
 	{
 		switch (current->type)
 		{
@@ -1128,7 +1130,7 @@ static token *parameter_list(kll_arena *arena, const token *begin, const token *
 			break;
 		}
 		case token_dot: {
-			const token *checkpoint = current;
+			const old_token *checkpoint = current;
 			for (fckc_size_t index = 1; index < 3; index++)
 			{
 				current = checkpoint + index;
@@ -1139,7 +1141,7 @@ static token *parameter_list(kll_arena *arena, const token *begin, const token *
 				}
 			}
 			// Historic!
-			const token va_arg_token = {
+			const old_token va_arg_token = {
 				.type      = token_pp_va_args,
 				.value.raw = "__VA_ARGS__",
 				.value.len = sizeof("__VA_ARGS__") - 1,
@@ -1156,14 +1158,14 @@ static token *parameter_list(kll_arena *arena, const token *begin, const token *
 	return tokens;
 }
 
-static token *token_list(kll_arena *arena, const token *begin, const token *end)
+static old_token *token_list(kll_arena *arena, const old_token *begin, const old_token *end)
 {
 	fckc_size_t count = end - begin;
 	if (count == 0)
 	{
 		return NULL;
 	}
-	token           *tokens = fck_dynarr_new(token, arena, count);
+	old_token       *tokens = fck_dynarr_new(old_token, arena, count);
 	fck_dynarr_info *info   = fck_dynarr_get_info(tokens);
 
 	info->count = count;
@@ -1178,39 +1180,39 @@ static fckc_size_t constants_find(constant *constants, text name)
 	return result;
 }
 
-static void constants_add(constant **constants, text name, token *tokens, token *params)
+static void constants_add(constant **constants, text name, old_token *tokens, old_token *params)
 {
 	const constant c = {.name = name, .tokens = tokens, .params = params};
 	fck_set_add(*constants, text_hash(name), c);
 }
 
-static fckc_size_t define(kll_arena *arena, /* dynarr */ const token *tokens, /* set */ constant **constants, fckc_size_t index)
+static fckc_size_t define(kll_arena *arena, /* dynarr */ const old_token *tokens, /* set */ constant **constants, fckc_size_t index)
 {
 	const fckc_size_t count = fck_dynarr_count(tokens);
 	const fckc_size_t begin = index;
 
-	const token *include = tokens + index;
+	const old_token *include = tokens + index;
 
 	for (; index < count; index++)
 	{
-		const token *current = tokens + index;
+		const old_token *current = tokens + index;
 		if (current->type == token_newline)
 		{
 			// Ok we are done
 			break;
 		}
 	}
-	const token      *identifier       = include + 1;
-	const token      *statement        = identifier + 1;
+	const old_token  *identifier       = include + 1;
+	const old_token  *statement        = identifier + 1;
 	const fckc_size_t end_of_statement = index;
-	const token      *end              = tokens + end_of_statement;
+	const old_token  *end              = tokens + end_of_statement;
 
-	token       *p          = NULL;
-	const token *maybe_open = identifier + 1;
+	old_token       *p          = NULL;
+	const old_token *maybe_open = identifier + 1;
 	if (maybe_open->type == token_paren_open)
 	{
-		const token *list = maybe_open + 1;
-		for (const token *current = list; current != end; current++)
+		const old_token *list = maybe_open + 1;
+		for (const old_token *current = list; current != end; current++)
 		{
 			if (current->type == token_paren_close)
 			{
@@ -1220,17 +1222,17 @@ static fckc_size_t define(kll_arena *arena, /* dynarr */ const token *tokens, /*
 		}
 	}
 
-	token *o = token_list(arena, statement, end);
+	old_token *o = token_list(arena, statement, end);
 
 	constants_add(constants, identifier->value, o, p);
 
 	return end_of_statement;
 }
 
-static fckc_size_t include(const token *tokens, fckc_size_t index)
+static fckc_size_t include(const old_token *tokens, fckc_size_t index)
 {
-	const token *include = tokens + index;
-	const token *current = tokens + index + 1;
+	const old_token *include = tokens + index;
+	const old_token *current = tokens + index + 1;
 	switch (current->type)
 	{
 	case token_smaller:
@@ -1247,13 +1249,13 @@ static fckc_size_t include(const token *tokens, fckc_size_t index)
 	return index + 1;
 }
 
-static void print_tokens(/* dynarr */ token *tokens)
+static void print_tokens(/* dynarr */ old_token *tokens)
 {
 	os->io->log("PRINT TOKENS:");
 	const fckc_size_t count = fck_dynarr_count(tokens);
 	for (fckc_size_t index = 0; index < count; index++)
 	{
-		token *current = tokens + index;
+		old_token *current = tokens + index;
 		printf("%.*s", (int)current->value.len, current->value.raw);
 	}
 }
@@ -1281,42 +1283,6 @@ static void print_elements(/* dynarr */ const element *elements)
 			os->io->log("%s (origin: %.*s)", token_type_string(current->type), current->origin.value.len, current->origin.value.raw);
 		}
 	}
-}
-
-static token *tokenise(kll_arena *arena, const char *path)
-{
-	// os->io->log("Processing... %s", path);
-
-	fck_file file = os->fs->open(path, "rb");
-	fck_assert(os->fs->is_valid(file));
-
-	const fckc_i64    size   = os->fs->size(file);
-	// const fckc_size_t total  = size;
-	char             *buffer = text_buffer_create(kll->system, size);
-	const fckc_size_t result = os->fs->read(file, (void *)(buffer), size); // Prefix newline
-	fck_assert(to_i64(result) == size);
-
-	// Streamline the algorithms a little
-	// buffer[0]        = '\n';
-	// buffer[size + 0] = '\n';
-	buffer[size] = '\0';
-
-	xtoken *tokens;
-
-	// UTF-8 Byte Order Mark (BOM) (EF BB BF)
-	if (result >= 3 && (unsigned char)buffer[0] == 0xEF && (unsigned char)buffer[1] == 0xBB && (unsigned char)buffer[2] == 0xBF)
-	{
-		buffer = buffer + 3;
-	}
-	const fckc_size_t output = tokens_generate(buffer, &tokens);
-
-	// remove_comments(buffer, buffer + size);
-	// replace_backslash(buffer);
-
-	// token *tokens = prepare(buffer, size);
-	//  print_tokens(tokens);
-
-	return NULL;
 }
 
 static const char *skip_until_last(const char *str, char c)
@@ -1445,9 +1411,9 @@ static void setup_user(kll_arena *arena, const char *source, /*set*/ header **he
 	os->glob->free(directories);
 }
 
-static fckc_size_t maybe_repeat_branch(const token *tokens, fckc_size_t index)
+static fckc_size_t maybe_repeat_branch(const old_token *tokens, fckc_size_t index)
 {
-	const token *current = tokens + index;
+	const old_token *current = tokens + index;
 	switch (current->type)
 	{
 	case token_pp_elif:
@@ -1464,14 +1430,14 @@ static fckc_size_t maybe_repeat_branch(const token *tokens, fckc_size_t index)
 	return index;
 }
 
-static fckc_size_t skip_branch(const token *tokens, fckc_size_t index)
+static fckc_size_t skip_branch(const old_token *tokens, fckc_size_t index)
 {
 	int               depth = 0;
 	const fckc_size_t count = fck_dynarr_count(tokens);
 
 	for (; index < count; index++)
 	{
-		const token *current = tokens + index;
+		const old_token *current = tokens + index;
 		switch (current->type)
 		{
 		case token_pp_if:
@@ -1532,9 +1498,10 @@ static void evaluation_stack_pop(evaluation_stack *stack)
 	stack->depth      = current - 1;
 }
 
-static token *fill(kll_arena *arena, constant **constants, evaluation_stack *eval, token *dst, const token *src, /* set */ header *headers);
+static old_token *fill(kll_arena *arena, constant **constants, evaluation_stack *eval, old_token *dst, const old_token *src,
+                       /* set */ header *headers);
 
-static element token_to_element(const token *current)
+static element token_to_element(const old_token *current)
 {
 	char buf[64];
 	fck_assert(current->type == token_number || current->type == token_char_literal);
@@ -1625,19 +1592,19 @@ static void elements_add_fake_symbol(evaluation_stack *eval, token_type type)
 	fck_dynarr_add(eval->temp, e);
 }
 
-static void elements_add_symbol(evaluation_stack *eval, const token *origin)
+static void elements_add_symbol(evaluation_stack *eval, const old_token *origin)
 {
 	element e = {.origin = *origin, .type = origin->type};
 	fck_dynarr_add(eval->temp, e);
 }
 
-static void elements_add_u64(evaluation_stack *eval, const token *origin, fckc_i64 value)
+static void elements_add_u64(evaluation_stack *eval, const old_token *origin, fckc_i64 value)
 {
 	element e = {.origin = *origin, .u64 = value, .is_unsigned = 1, .type = token_number};
 	fck_dynarr_add(eval->temp, e);
 }
 
-static void elements_add_i64(evaluation_stack *eval, const token *origin, fckc_i64 value)
+static void elements_add_i64(evaluation_stack *eval, const old_token *origin, fckc_i64 value)
 {
 	element e = {.origin = *origin, .u64 = value, .is_unsigned = 0, .type = token_number};
 	fck_dynarr_add(eval->temp, e);
@@ -1686,9 +1653,9 @@ static int token_op_precedence(token_type type)
 
 typedef struct pp_arg
 {
-	token        parameter;
-	const token *tokens;
-	fckc_size_t  count;
+	old_token        parameter;
+	const old_token *tokens;
+	fckc_size_t      count;
 } pp_arg;
 
 typedef struct pp_args_table
@@ -1697,7 +1664,7 @@ typedef struct pp_args_table
 	fckc_size_t count;
 } pp_args_table;
 
-void pp_args_table_add(pp_args_table *table, const token *param, const token *tokens, fckc_size_t count)
+void pp_args_table_add(pp_args_table *table, const old_token *param, const old_token *tokens, fckc_size_t count)
 {
 	fck_assert(table->count < pp_args_table_capacity);
 
@@ -1708,7 +1675,7 @@ void pp_args_table_add(pp_args_table *table, const token *param, const token *to
 
 static element evaluate_expression(fckc_size_t *index, element *elements, fckc_size_t count, int precedence);
 
-static void expand_condition(kll_arena *arena, constant **constants, evaluation_stack *eval, const token *src, fckc_size_t start,
+static void expand_condition(kll_arena *arena, constant **constants, evaluation_stack *eval, const old_token *src, fckc_size_t start,
                              fckc_size_t end)
 {
 	int is_checking_define = 0;
@@ -1716,7 +1683,7 @@ static void expand_condition(kll_arena *arena, constant **constants, evaluation_
 
 	for (fckc_size_t index = start; index < end; index++)
 	{
-		const token *current = src + index;
+		const old_token *current = src + index;
 		switch (current->type)
 		{
 		case token_paren_open:
@@ -1762,8 +1729,8 @@ static void expand_condition(kll_arena *arena, constant **constants, evaluation_
 					constant *macro = *constants + result - 1;
 					if (macro->params)
 					{
-						index                   = index + 1;
-						const token *paren_open = src + index;
+						index                       = index + 1;
+						const old_token *paren_open = src + index;
 						fck_assert(paren_open->type == token_paren_open);
 
 						int depth = 0;
@@ -1796,8 +1763,8 @@ static void expand_condition(kll_arena *arena, constant **constants, evaluation_
 							case token_comma:
 								if (depth == 0)
 								{
-									const token *param = macro->params + params_index;
-									params_index       = params_index + 1;
+									const old_token *param = macro->params + params_index;
+									params_index           = params_index + 1;
 
 									const fckc_size_t steal_count = fck_dynarr_count(eval->temp);
 
@@ -1855,8 +1822,8 @@ static void expand_condition(kll_arena *arena, constant **constants, evaluation_
 	}
 }
 
-static token *substitute_macro(kll_arena *arena, constant *macro, constant **constants, evaluation_stack *eval, token *dst,
-                               /* set */ header *headers)
+static old_token *substitute_macro(kll_arena *arena, constant *macro, constant **constants, evaluation_stack *eval, old_token *dst,
+                                   /* set */ header *headers)
 {
 	// TODO: Substitute function-like macros
 	// MACRO
@@ -2120,7 +2087,7 @@ static element evaluate_expression(fckc_size_t *index, element *elements, fckc_s
 	return left;
 }
 
-static int evaluate_condition(kll_arena *arena, constant **constants, evaluation_stack *eval, const token *src, fckc_size_t *index)
+static int evaluate_condition(kll_arena *arena, constant **constants, evaluation_stack *eval, const old_token *src, fckc_size_t *index)
 {
 	(void)arena;
 	fck_dynarr_clear(eval->temp);
@@ -2146,12 +2113,13 @@ static int evaluate_condition(kll_arena *arena, constant **constants, evaluation
 	return evluate_as_boolean(result);
 }
 
-static token *fill(kll_arena *arena, constant **constants, evaluation_stack *eval, token *dst, const token *src, /* set */ header *headers)
+static old_token *fill(kll_arena *arena, constant **constants, evaluation_stack *eval, old_token *dst, const old_token *src,
+                       /* set */ header *headers)
 {
 	const fckc_size_t count = fck_dynarr_count(src);
 	for (fckc_size_t index = 0; index < count; index++)
 	{
-		const token *current = src + index;
+		const old_token *current = src + index;
 		switch (current->type)
 		{
 		case token_identifier: {
@@ -2168,7 +2136,7 @@ static token *fill(kll_arena *arena, constant **constants, evaluation_stack *eva
 			break;
 		}
 		case token_pp_include: {
-			const token *identifier = src + include(src, index);
+			const old_token *identifier = src + include(src, index);
 			if (identifier->type == token_header_name)
 			{
 				header *target = headers_find(headers, identifier->value);
@@ -2189,7 +2157,7 @@ static token *fill(kll_arena *arena, constant **constants, evaluation_stack *eva
 			index = goto_newline(src, index);
 			break;
 		case token_pp_undef: {
-			const token *identifier = current + 1;
+			const old_token *identifier = current + 1;
 			if (identifier->type == token_identifier)
 			{
 				fck_set_remove(*constants, text_hash(identifier->value));
@@ -2241,7 +2209,7 @@ static token *fill(kll_arena *arena, constant **constants, evaluation_stack *eva
 				break;
 			}
 		case token_pp_ifndef: {
-			const token      *identifier = current + 1;
+			const old_token  *identifier = current + 1;
 			const fckc_size_t result     = constants_find(*constants, identifier->value);
 			evaluation_stack_push(eval, result ? 0 : 1);
 			if (result)
@@ -2259,7 +2227,7 @@ static token *fill(kll_arena *arena, constant **constants, evaluation_stack *eva
 				break;
 			}
 		case token_pp_ifdef: {
-			const token      *identifier = current + 1;
+			const old_token  *identifier = current + 1;
 			const fckc_size_t result     = constants_find(*constants, identifier->value);
 			evaluation_stack_push(eval, result ? 1 : 0);
 			if (!result)
@@ -2288,9 +2256,9 @@ static token *fill(kll_arena *arena, constant **constants, evaluation_stack *eva
 	return dst;
 }
 
-static token *substitute(kll_arena *arena, token *tokens, /* set */ header *headers)
+static old_token *substitute(kll_arena *arena, old_token *tokens, /* set */ header *headers)
 {
-	token *result = fck_dynarr_new(token, arena, 512);
+	old_token *result = fck_dynarr_new(old_token, arena, 512);
 
 	evaluation_stack eval = {
 		.taken = 0,
@@ -2370,16 +2338,12 @@ void init_keywords(void)
 	register_keyword("return", token_ignore);
 }
 
-int run_tokeniser_tests(const char* test_dir);
-
 int main(int argc, char **argv)
 {
 	init_keywords();
 
 	char buffer[4048];
 
-	run_tokeniser_tests("C:/Users/jukai/Documents/fck-engine/gen/cases");
-	return 0;
 	os->io->log("Generate...");
 
 #if defined(fck_gen_system_dir)
@@ -2403,32 +2367,41 @@ int main(int argc, char **argv)
 	os->io->log(system);
 	os->io->log(path);
 
-	kll_arena   *arena        = kll->arena->create(kll->system, 4096);
+	kll_arena *arena = kll->arena->create(kll->system, 4096);
+	kll_arena *temp  = kll->arena->create(kll->system, 4096);
+
 	header      *headers      = fck_set_new(header, arena, 512);
 	compilation *compilations = fck_dynarr_new(compilation, arena, 512);
-	 const char  *issue        = "C:/Users/jukai/Documents/fck-engine/nuklear/src/nuklear.h";
-	{
-	     const char *name   = skip_until_last(issue, '/');
-	     header      target = {.path = issue, .name = name};
-	     fck_set_add(headers, fck_hash(name, strlen(name)), target);
-	 }
-	//setup_user(arena, path, &headers, &compilations);
-	//setup_system(arena, system, &headers);
+	// const char  *issue        = "C:/Users/jukai/Documents/fck-engine/nuklear/src/nuklear.h";
+	//{
+	//	const char *name   = skip_until_last(issue, '/');
+	//	header      target = {.path = issue, .name = name};
+	//	fck_set_add(headers, fck_hash(name, strlen(name)), target);
+	// }
+	setup_user(arena, path, &headers, &compilations);
+	// setup_system(arena, system, &headers);
+
+	struct gen_database *gendb = gen_database_new(kll->system);
 
 	fckc_size_t it = fck_set_begin(headers);
 	while (fck_set_next(headers, it))
 	{
 		header *value = headers + it;
-		value->tokens = tokenise(arena, value->path);
+		gen_tokenise(gendb, value->name, value->path);
 	}
-	return 0;
+
 	const fckc_size_t count = fck_dynarr_count(compilations);
 	for (fckc_size_t index = 0; index < count; index++)
 	{
-		compilation *value = compilations + index;
-		value->tokens      = tokenise(arena, value->path);
+		compilation     *value = compilations + index;
+		const gen_entry *entry = gen_tokenise(gendb, value->name, value->path);
+		if (entry)
+		{
+			gen_parse(gendb, entry);
+		}
 		// value->tokens      = substitute(arena, value->tokens, headers);
 	}
+	gen_database_delete(gendb);
 
 	return 0;
 }

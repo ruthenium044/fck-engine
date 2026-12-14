@@ -6,7 +6,7 @@
 #include <fckc_assert.h>
 #include <string.h>
 
-void* fck_dynarr_alloc(kll_allocator* allocator, fckc_size_t element_size, fckc_size_t capacity)
+static inline void* fck_dynarr_alloc(kll_allocator* allocator, fckc_size_t element_size, fckc_size_t capacity)
 {
 	fck_dynarr_info* info;
 	fckc_size_t header_size = sizeof(*info);
@@ -22,26 +22,26 @@ void* fck_dynarr_alloc(kll_allocator* allocator, fckc_size_t element_size, fckc_
 	return ptr;
 }
 
-fck_dynarr_info* fck_dynarr_get_info(const void* ptr) 
+static inline fck_dynarr_info* fck_dynarr_get_info(const void* ptr)
 {
 	fckc_u8* buffer = (fckc_u8*)ptr;
 	fck_dynarr_info* info = (fck_dynarr_info*)(buffer - sizeof(*info));
 	return info;
 }
 
-void fck_dynarr_free(void* ptr)
+static inline void fck_dynarr_free(void* ptr)
 {
 	fck_dynarr_info* info = fck_dynarr_get_info(ptr);
 	kll_free(info->allocator, info);
 }
 
-fckc_size_t fck_dynarr_count(const void* ptr)
+static inline fckc_size_t fck_dynarr_count(const void* ptr)
 {
 	fck_dynarr_info* info = fck_dynarr_get_info(ptr);
 	return info->count;
 }
 
-inline void fck_dynarr_realloc(void** ref_ptr, fckc_size_t extra)
+static inline  void fck_dynarr_realloc(void** ref_ptr, fckc_size_t extra)
 {
 	if (extra == 0)
 	{
@@ -72,7 +72,7 @@ inline void fck_dynarr_realloc(void** ref_ptr, fckc_size_t extra)
 	*ref_ptr = result;
 }
 
-void fck_dynarr_expand(void** ref_ptr, fckc_size_t element_size)
+static inline void fck_dynarr_expand(void** ref_ptr, fckc_size_t element_size)
 {
 	fck_dynarr_info* info = fck_dynarr_get_info(*ref_ptr);
 	assert(element_size == info->element_size);

@@ -2,6 +2,7 @@
 #include "gen_tokeniser.h"
 
 #include <kll.h>
+#include <kll_format.h>
 #include <kll_malloc.h>
 
 #include <fck_dynarr.h>
@@ -18,10 +19,15 @@
 #include <fckc_bits.h>
 #include <fckc_simd.h>
 
-#include <kll.h>
-#include <kll_malloc.h>
-
 #include <fck_os.h>
+
+// TODO: Alternative tokens
+// We can inject and, and_eq, bitand, bitor, and so on as keywords
+// Digraphs... well... fuck, but it is just five additions
+// Trigraphs... FUCK
+// Technically... %:%: is more than a trigraph. DOUBLE-FUCK
+
+// TODO: Rename bunch of shit in here...
 
 typedef enum chartype
 {
@@ -45,134 +51,17 @@ typedef enum chartype
 typedef enum tokenise_state_type
 {
 	tokenise_state_none = 0,
-	tokenise_state_identifier_or_keyword,
-	tokenise_state_integer_or_decimal_number,
+	tokenise_state_pp_or_id_or_keyword,
+	tokenise_state_number,
 	tokenise_state_symbol,
 	tokenise_state_line_comment,
 	tokenise_state_block_comment,
 	tokenise_state_string_literal,
 	tokenise_state_char_literal,
+
 } tokenise_state_type;
 
-static fckc_i128 categorise_chars(fckc_i128 batch)
-{
-	// Maybe use char constants instead. Oh well
-	const fckc_i128 space_exact = fck_simd_i128_set1_i8(32);
-	const fckc_i128 space_min   = fck_simd_i128_set1_i8(8);
-	const fckc_i128 space_max   = fck_simd_i128_set1_i8(14);
-
-	const fckc_i128 digit_min = fck_simd_i128_set1_i8(47);
-	const fckc_i128 digit_max = fck_simd_i128_set1_i8(58);
-
-	const fckc_i128 alpha_min = fck_simd_i128_set1_i8(96);
-	const fckc_i128 alpha_max = fck_simd_i128_set1_i8(123);
-
-	const fckc_i128 mask_space = fck_simd_i128_set1_i8(chartype_space);
-	const fckc_i128 mask_digit = fck_simd_i128_set1_i8(chartype_digit);
-	const fckc_i128 mask_alpha = fck_simd_i128_set1_i8(chartype_alpha);
-	const fckc_i128 mask_punct = fck_simd_i128_set1_i8(chartype_punct);
-
-	const fckc_i128 is_space_char = fck_simd_i128_cmpeq_i8(batch, space_exact);
-	const fckc_i128 is_space_ish  = fck_simd_i128_and(fck_simd_i128_cmpgt_i8(batch, space_min), fck_simd_i128_cmplt_i8(batch, space_max));
-	const fckc_i128 is_space      = fck_simd_i128_or(is_space_char, is_space_ish);
-
-	const fckc_i128 is_digit = fck_simd_i128_and(fck_simd_i128_cmpgt_i8(batch, digit_min), fck_simd_i128_cmplt_i8(batch, digit_max));
-
-	const fckc_i128 as_lower = fck_simd_i128_or(batch, fck_simd_i128_set1_i8(0x20));
-	const fckc_i128 is_alpha = fck_simd_i128_and(fck_simd_i128_cmpgt_i8(as_lower, alpha_min), fck_simd_i128_cmplt_i8(as_lower, alpha_max));
-
-	const fckc_i128 is_greater_space = fck_simd_i128_cmpgt_i8(batch, space_exact);
-
-	const fckc_i128 is_alnum = fck_simd_i128_or(is_digit, is_alpha);
-	// This logic is WRONG
-	const fckc_i128 is_punct = fck_simd_i128_andnot(is_greater_space, is_alnum);
-
-	fckc_i128 result = fck_simd_i128_zero();
-	result           = fck_simd_i128_or(result, fck_simd_i128_and(is_space, mask_space));
-	result           = fck_simd_i128_or(result, fck_simd_i128_and(is_digit, mask_digit));
-	result           = fck_simd_i128_or(result, fck_simd_i128_and(is_alpha, mask_alpha));
-	result           = fck_simd_i128_or(result, fck_simd_i128_and(is_punct, mask_punct));
-
-	return result;
-}
-
-static chartype isspace(char c)
-{
-	switch (c)
-	{
-	case '\t':
-	case '\n':
-	case '\v':
-	case '\f':
-	case '\r':
-	case ' ':
-		return chartype_space;
-	}
-	return chartype_none;
-}
-
-static chartype isalpha(char c)
-{
-	switch (c)
-	{
-	case 'A':
-	case 'B':
-	case 'C':
-	case 'D':
-	case 'E':
-	case 'F':
-	case 'G':
-	case 'H':
-	case 'I':
-	case 'J':
-	case 'K':
-	case 'L':
-	case 'M':
-	case 'N':
-	case 'O':
-	case 'P':
-	case 'Q':
-	case 'R':
-	case 'S':
-	case 'T':
-	case 'U':
-	case 'V':
-	case 'W':
-	case 'X':
-	case 'Y':
-	case 'Z':
-	case 'a':
-	case 'b':
-	case 'c':
-	case 'd':
-	case 'e':
-	case 'f':
-	case 'g':
-	case 'h':
-	case 'i':
-	case 'j':
-	case 'k':
-	case 'l':
-	case 'm':
-	case 'n':
-	case 'o':
-	case 'p':
-	case 'q':
-	case 'r':
-	case 's':
-	case 't':
-	case 'u':
-	case 'v':
-	case 'w':
-	case 'x':
-	case 'y':
-	case 'z':
-		return chartype_alpha;
-	}
-	return chartype_none;
-}
-
-static chartype isdigit(char c)
+static int fck_isdigit(char c)
 {
 	switch (c)
 	{
@@ -189,11 +78,6 @@ static chartype isdigit(char c)
 		return chartype_digit;
 	}
 	return chartype_none;
-}
-
-static chartype isalnum(char c)
-{
-	return isalpha(c) | isdigit(c);
 }
 
 // Renaming these function macro defines would be golden
@@ -234,47 +118,149 @@ static chartype isalnum(char c)
 		break;                                                                                                                             \
 	}
 
-typedef enum source_text_state
-{
-	source_text_code,
-	source_text_slash,
-	source_text_star,
-	source_text_line_comment,
-	source_text_block_comment,
-	source_text_string,
-	source_text_string_escaped,
-	source_text_char,
-	source_text_char_escaped,
-
-	source_text_ignore,
-	source_text_backslash,
-} source_text_state;
-
 typedef struct token_keyword_entry
 {
-	const char        *raw;
-	fckc_size_t        len;
-	token_keyword_type type;
+	const char    *raw;
+	fckc_size_t    len;
+	token_category category;
+	token_any_type type;
 } token_keyword_entry;
-// Unsure about the size, but meh
 
 static token_keyword_entry keyword_table[128];
 
 static int tokeniser_up_and_running = 0;
 
-// TODO: Export
-static const char *source_text_get(const source_text *text)
+typedef struct token_object
 {
-	if (text->len <= sizeof(text->as.direct))
+	source_text text;
+
+	fck_alias(token_category, fckc_u8) category : 3;
+	fck_alias(token_any_type, fckc_u8) type     : 5;
+
+} token_object;
+
+// hehe, soa vla
+typedef struct token_soa
+{
+	fckc_size_t capacity;
+	fckc_size_t count;
+
+	struct
 	{
-		return text->as.direct;
-	}
-	return text->as.indirect;
+		source_text *text;
+		token       *token;
+	} access;
+
+	struct
+	{
+		// These should NEVER get accessed. PLEASE, PLEASE, PLEASE
+		source_text text;
+		token       token;
+	} memory[1];
+} token_soa;
+
+token_soa *token_soa_new(struct kll_allocator *allocator, fckc_size_t capacity)
+{
+	fck_assert(capacity && "Please, don't pass in fucking 0 - Maybe later...");
+
+	token_soa *soa;
+
+	// I keep forgetting if this was portable. Well, we will find out
+	const fckc_size_t total = offsetof(token_soa, memory[capacity]);
+
+	soa           = (token_soa *)kll_malloc(allocator, total);
+	soa->capacity = capacity;
+	soa->count    = 0;
+
+	soa->access.text = (source_text *)fckc_pointer_add(soa->memory, 0);
+
+	const fckc_size_t token_alignment = alignof(token);
+	const fckc_size_t token_offset    = fckc_align(sizeof(*soa->access.text) * capacity, token_alignment);
+
+	soa->access.token = (token *)fckc_pointer_add(soa->access.text, token_offset);
+	return soa;
 }
 
-static source_text source_text_from_string_length(const char *text, fckc_size_t len)
+void token_soa_delete(struct kll_allocator *allocator, token_soa *soa)
 {
-	source_text result;
+	kll_free(allocator, soa);
+}
+
+fckc_size_t token_soa_count(const token_soa *soa)
+{
+	return soa->count;
+}
+
+fckc_size_t token_soa_split_const(const token_soa *soa, const source_text **text, const token **tokens)
+{
+	if (text)
+	{
+		*text = soa->access.text;
+	}
+	if (tokens)
+	{
+		*tokens = soa->access.token;
+	}
+	return soa->count;
+}
+
+fckc_size_t token_soa_split(token_soa *soa, source_text **text, token **tokens)
+{
+	if (text)
+	{
+		*text = soa->access.text;
+	}
+	if (tokens)
+	{
+		*tokens = soa->access.token;
+	}
+	return soa->count;
+}
+
+void token_soa_add(struct kll_allocator *allocator, token_soa **psoa, const source_text *text, const token *tok)
+{
+	fck_assert(psoa && *psoa && "I am not handling that");
+
+	token_soa *soa = *psoa;
+
+	if (soa->count >= soa->capacity)
+	{
+		source_text      *src_text;
+		token            *src_tokens;
+		const fckc_size_t count = token_soa_split(soa, &src_text, &src_tokens);
+
+		const fckc_size_t capacity = count * 2;
+		token_soa        *other    = token_soa_new(allocator, capacity);
+
+		source_text      *dst_text;
+		token            *dst_tokens;
+		const fckc_size_t zero = token_soa_split(other, &dst_text, &dst_tokens);
+		fck_assert(zero == 0);
+
+		other->count = count;
+		memcpy(dst_text, src_text, sizeof(*src_text) * count);
+		memcpy(dst_tokens, src_tokens, sizeof(*dst_tokens) * count);
+
+		token_soa_delete(allocator, soa);
+		soa = *psoa = other;
+	}
+
+	soa->access.text[soa->count]  = *text;
+	soa->access.token[soa->count] = *tok;
+
+	soa->count = soa->count + 1;
+}
+
+static void token_soa_add_from_object(struct kll_allocator *allocator, token_soa **psoa, token_object tok)
+{
+	token compressed = {.category = tok.category, .type = tok.type};
+	token_soa_add(allocator, psoa, &tok.text, &compressed);
+}
+
+static inline source_text source_text_from_string_length(const char *text, fckc_size_t len)
+{
+	source_text result = {0};
+
 	result.len = len;
 	if (len <= sizeof(result.as.direct))
 	{
@@ -293,142 +279,112 @@ static source_text source_text_from_string_string(const char *begin, const char 
 	return source_text_from_string_length(begin, len);
 }
 
-static xtoken token_create_common(const source_text *text, token_common_type type)
+static token_object token_create_invalid(const source_text *text)
 {
-	const xtoken result = {
-		.category  = token_category_common,
-		.as.common = type,
-		.text      = *text,
+	const token_object result = {
+		.category = token_category_invalid,
+		.text     = *text,
 	};
 	return result;
 }
 
-static xtoken token_create_keyword(const source_text *text, token_keyword_type type)
+static token_object token_create_common(const source_text *text, token_common_type type)
 {
-	const xtoken result = {
-		.category   = token_category_keyword,
-		.as.keyword = type,
-		.text       = *text,
+	fck_assert(type < token_common_count);
+
+	const token_object result = {
+		.category = token_category_common,
+		.type     = type,
+		.text     = *text,
 	};
 	return result;
 }
 
-static xtoken token_create_constant(const source_text *text, token_constant_type type)
+static token_object token_create_any(const source_text *text, token_category category, token_any_type type)
 {
-	const xtoken result = {
-		.category    = token_category_constant,
-		.as.constant = type,
-		.text        = *text,
+	fck_assert(type < token_any_count);
+
+	const token_object result = {
+		.category = category,
+		.type     = type,
+		.text     = *text,
 	};
 	return result;
 }
 
-static xtoken token_create_preprocessor(const source_text *text, token_preprocessor_type type)
+static token_object token_create_keyword_standard(const source_text *text, token_keyword_standard_type type)
 {
-	const xtoken result = {
-		.category        = token_category_preprocessor,
-		.as.preprocessor = type,
-		.text            = *text,
+	fck_assert(type < token_keyword_standard_count);
+
+	const token_object result = {
+		.category = token_category_keyword_standard,
+		.type     = type,
+		.text     = *text,
 	};
 	return result;
 }
 
-static xtoken token_create_punctuator(const source_text *text, token_punctuator_type type)
+static token_object token_create_keyword_extended(const source_text *text, token_keyword_extended_type type)
 {
-	const xtoken result = {
-		.category      = token_category_punctuator,
-		.as.punctuator = type,
-		.text          = *text,
+	fck_assert(type < token_keyword_extended_count);
+
+	const token_object result = {
+		.category = token_category_keyword_extended,
+		.type     = type,
+		.text     = *text,
 	};
 	return result;
 }
 
-static char *strip(char *current, char *eof, char front, char back, xtoken **tokens)
+static token_object token_create_constant(const source_text *text, token_constant_type type)
 {
-	fck_assert(front == *current);
+	fck_assert(type < token_constant_count);
 
-	char *checkpoint = current + 1; // Past marker
-	for (current = checkpoint; current != eof; current++)
-	{
-		if (*current == back)
-		{
-			const fckc_size_t len = current - checkpoint;
-
-			return current;
-		}
-	}
-	return NULL;
+	const token_object result = {
+		.category = token_category_constant,
+		.type     = type,
+		.text     = *text,
+	};
+	return result;
 }
 
-static char *included_header_name(char *current, char *eof, xtoken **tokens)
+static token_object token_create_preprocessor(const source_text *text, token_preprocessor_type type)
 {
-	for (current = current + 1; current != eof; current++)
-	{
-		char *end = NULL;
-		switch (*current)
-		{
-		case '\"':
-			end = strip(current, eof, '\"', '\"', tokens);
-			break;
-		case '\'':
-			end = strip(current, eof, '\'', '\'', tokens);
-			break;
-		case '<':
-			end = strip(current, eof, '<', '>', tokens);
-			break;
-		case '\n':
-			return eof;
-		}
-		if (end)
-		{
-			char *begin = current + 1;
+	fck_assert(type < token_preprocessor_count);
 
-			const source_text text = source_text_from_string_string(begin, end);
-			fck_dynarr_add(*tokens, token_create_preprocessor(&text, token_preprocessor_header_name));
-			// Found header name!
-			return end + 1;
-		}
-	}
-	return current;
+	const token_object result = {
+		.category = token_category_preprocessor,
+		.type     = type,
+		.text     = *text,
+	};
+	return result;
 }
 
-static char *number(char **cursor, char *eof, xtoken **tokens)
+static token_object token_create_punctuator_single(const source_text *text, token_punctuator_single_type type)
 {
-	char *current = *cursor;
-	if (!isdigit(*current))
-	{
-		return NULL;
-	}
-	char *checkpoint = current;
+	fck_assert(type < token_punctuator_single_count);
 
-	int decimal = 0;
-	for (current = current + 1; current != eof; current++)
-	{
-		char c = *current;
-		if ((c == 'e' || c == 'E' || c == 'p' || c == 'P') && &current[1] != eof)
-		{
-			char next = current[1];
-			if (next == '+' || next == '-')
-			{
-				current++;
-			}
-		}
-		else if (!isalnum((unsigned char)c) && c != '.')
-		{
-			break;
-		}
-		decimal = decimal || c == '.';
-	}
-
-	const source_text text = source_text_from_string_string(checkpoint, current);
-
-	const token_constant_type type = decimal ? token_constant_decimal : token_constant_integer;
-	fck_dynarr_add(*tokens, token_create_constant(&text, type));
-	*cursor = current - 1;
-	return *cursor;
+	const token_object result = {
+		.category = token_category_punctuator_single,
+		.type     = type,
+		.text     = *text,
+	};
+	return result;
 }
 
-void symbol_to_token(char *cursor, fckc_size_t *out_len, token_punctuator_type *out_type)
+static token_object token_create_punctuator_multi(const source_text *text, token_punctuator_multi_type type)
+{
+	fck_assert(type < token_punctuator_multi_count);
+
+	const token_object result = {
+		.category = token_category_punctuator_multi,
+		.type     = type,
+		.text     = *text,
+	};
+	return result;
+}
+
+void symbol_to_token(char *cursor, fckc_size_t *out_len, token_category *out_category, token_any_type *out_type)
 {
 	// TODO: THIS FUNCTION CANNOT FAIL! The hash table is wayyyy to short for that
 	// This method here relies on having a perfect set ENTERING this function
@@ -436,133 +392,143 @@ void symbol_to_token(char *cursor, fckc_size_t *out_len, token_punctuator_type *
 
 	// TODO: Range check, but we can also just add a little buffer at the end of source for some convenience :)
 	// stand-alone only symbols
-	token_punctuator_type type     = token_punctuator_invalid;
-	token_punctuator_type compound = token_punctuator_invalid;
-
 	char *current = cursor;
-	if (*current == '\n')
-	{
-		// Edge case for now... Just for now. I think I can do something better later
-		*out_len  = 1;
-		*out_type = token_punctuator_newline;
-		return;
-	}
 
-	switch (token_symbol_hash(current[0]))
+	token_category category = token_category_invalid;
+
+	token_punctuator_multi_type compound = token_punctuator_multi_invalid;
+
 	{
+		token_punctuator_single_type type = token_punctuator_single_invalid;
+
+		if (*current == '\n')
 		{
-			// single-character possibilities
-			token_hashed_symbol_case_break('[', type, token_punctuator_lbracket);
-			token_hashed_symbol_case_break(']', type, token_punctuator_rbracket);
-			token_hashed_symbol_case_break('(', type, token_punctuator_lparen);
-			token_hashed_symbol_case_break(')', type, token_punctuator_rparen);
-			token_hashed_symbol_case_break('{', type, token_punctuator_lbrace);
-			token_hashed_symbol_case_break('}', type, token_punctuator_rbrace);
-			token_hashed_symbol_case_break('?', type, token_punctuator_question);
-			token_hashed_symbol_case_break(';', type, token_punctuator_semicolon);
-			token_hashed_symbol_case_break(':', type, token_punctuator_colon);
-			token_hashed_symbol_case_break(',', type, token_punctuator_comma);
-			token_hashed_symbol_case_break('~', type, token_punctuator_tilde);
+			// Edge case for now... Just for now. I think I can do something better later
+			*out_len      = 1;
+			*out_category = token_category_punctuator_single;
+			*out_type     = token_to_any(token_punctuator_single_newline);
+			return;
 		}
 
+		switch (token_symbol_hash(current[0]))
 		{
-			// multi-character possibilities
-			token_hashed_symbol_case('.', type, token_punctuator_dot);
-			token_symbol_assign_if(current[1] == '.', compound, token_punctuator_ellipsis);
-			break;
-			token_hashed_symbol_case('+', type, token_punctuator_plus);
-			token_symbol_assign_if(current[1] == '+', compound, token_punctuator_plus_plus);
-			token_symbol_assign_if(current[1] == '=', compound, token_punctuator_plus_equal);
-			break;
-			token_hashed_symbol_case('-', type, token_punctuator_minus);
-			token_symbol_assign_if(current[1] == '-', compound, token_punctuator_minus_minus);
-			token_symbol_assign_if(current[1] == '=', compound, token_punctuator_minus_equal);
-			token_symbol_assign_if(current[1] == '>', compound, token_punctuator_arrow);
-			break;
-			token_hashed_symbol_case('%', type, token_punctuator_percent);
-			token_symbol_assign_if(current[1] == '=', compound, token_punctuator_percent_equal);
-			break;
-			token_hashed_symbol_case('*', type, token_punctuator_star);
-			token_symbol_assign_if(current[1] == '=', compound, token_punctuator_star_equal);
-			break;
-			token_hashed_symbol_case('/', type, token_punctuator_slash);
-			token_symbol_assign_if(current[1] == '=', compound, token_punctuator_slash_equal);
-			break;
-			token_hashed_symbol_case('^', type, token_punctuator_caret);
-			token_symbol_assign_if(current[1] == '=', compound, token_punctuator_caret_equal);
-			break;
-			token_hashed_symbol_case('&', type, token_punctuator_ampersand);
-			token_symbol_assign_if(current[1] == '&', compound, token_punctuator_ampersand_ampersand);
-			token_symbol_assign_if(current[1] == '=', compound, token_punctuator_ampersand_equal);
-			break;
-			token_hashed_symbol_case('|', type, token_punctuator_pipe);
-			token_symbol_assign_if(current[1] == '|', compound, token_punctuator_pipe_pipe);
-			token_symbol_assign_if(current[1] == '=', compound, token_punctuator_pipe_equal);
-			break;
-			token_hashed_symbol_case('!', type, token_punctuator_exclaim);
-			token_symbol_assign_if(current[1] == '=', compound, token_punctuator_exclaim_equal);
-			break;
-			token_hashed_symbol_case('<', type, token_punctuator_less);
-			token_symbol_assign_if(current[1] == '<', compound, token_punctuator_less_less);
-			token_symbol_assign_if(current[1] == '=', compound, token_punctuator_less_equal);
-			break;
-			token_hashed_symbol_case('>', type, token_punctuator_greater);
-			token_symbol_assign_if(current[1] == '>', compound, token_punctuator_greater_greater);
-			token_symbol_assign_if(current[1] == '=', compound, token_punctuator_greater_equal);
-			break;
-			token_hashed_symbol_case('=', type, token_punctuator_equal);
-			token_symbol_assign_if(current[1] == '=', compound, token_punctuator_equal_equal);
-			break;
-			token_hashed_symbol_case('#', type, token_punctuator_hash);
-			token_symbol_assign_if(current[1] == '#', compound, token_punctuator_hash_hash);
-			break;
+			{
+				// single-character possibilities
+				token_hashed_symbol_case_break('[', type, token_punctuator_single_lbracket);
+				token_hashed_symbol_case_break(']', type, token_punctuator_single_rbracket);
+				token_hashed_symbol_case_break('(', type, token_punctuator_single_lparen);
+				token_hashed_symbol_case_break(')', type, token_punctuator_single_rparen);
+				token_hashed_symbol_case_break('{', type, token_punctuator_single_lbrace);
+				token_hashed_symbol_case_break('}', type, token_punctuator_single_rbrace);
+				token_hashed_symbol_case_break('?', type, token_punctuator_single_question);
+				token_hashed_symbol_case_break(';', type, token_punctuator_single_semicolon);
+				token_hashed_symbol_case_break(':', type, token_punctuator_single_colon);
+				token_hashed_symbol_case_break(',', type, token_punctuator_single_comma);
+				token_hashed_symbol_case_break('~', type, token_punctuator_single_tilde);
+			}
+
+			{
+				// multi-character possibilities
+				token_hashed_symbol_case('.', type, token_punctuator_single_dot);
+				token_symbol_assign_if(current[1] == '.', compound, token_punctuator_multi_ellipsis);
+				break;
+				token_hashed_symbol_case('+', type, token_punctuator_single_plus);
+				token_symbol_assign_if(current[1] == '+', compound, token_punctuator_multi_plus_plus);
+				token_symbol_assign_if(current[1] == '=', compound, token_punctuator_multi_plus_equal);
+				break;
+				token_hashed_symbol_case('-', type, token_punctuator_single_minus);
+				token_symbol_assign_if(current[1] == '-', compound, token_punctuator_multi_minus_minus);
+				token_symbol_assign_if(current[1] == '=', compound, token_punctuator_multi_minus_equal);
+				token_symbol_assign_if(current[1] == '>', compound, token_punctuator_multi_arrow);
+				break;
+				token_hashed_symbol_case('%', type, token_punctuator_single_percent);
+				token_symbol_assign_if(current[1] == '=', compound, token_punctuator_multi_percent_equal);
+				break;
+				token_hashed_symbol_case('*', type, token_punctuator_single_star);
+				token_symbol_assign_if(current[1] == '=', compound, token_punctuator_multi_star_equal);
+				break;
+				token_hashed_symbol_case('/', type, token_punctuator_single_slash);
+				token_symbol_assign_if(current[1] == '=', compound, token_punctuator_multi_slash_equal);
+				break;
+				token_hashed_symbol_case('^', type, token_punctuator_single_caret);
+				token_symbol_assign_if(current[1] == '=', compound, token_punctuator_multi_caret_equal);
+				break;
+				token_hashed_symbol_case('&', type, token_punctuator_single_ampersand);
+				token_symbol_assign_if(current[1] == '&', compound, token_punctuator_multi_ampersand_ampersand);
+				token_symbol_assign_if(current[1] == '=', compound, token_punctuator_multi_ampersand_equal);
+				break;
+				token_hashed_symbol_case('|', type, token_punctuator_single_pipe);
+				token_symbol_assign_if(current[1] == '|', compound, token_punctuator_multi_pipe_pipe);
+				token_symbol_assign_if(current[1] == '=', compound, token_punctuator_multi_pipe_equal);
+				break;
+				token_hashed_symbol_case('!', type, token_punctuator_single_exclaim);
+				token_symbol_assign_if(current[1] == '=', compound, token_punctuator_multi_exclaim_equal);
+				break;
+				token_hashed_symbol_case('<', type, token_punctuator_single_less);
+				token_symbol_assign_if(current[1] == '<', compound, token_punctuator_multi_less_less);
+				token_symbol_assign_if(current[1] == '=', compound, token_punctuator_multi_less_equal);
+				break;
+				token_hashed_symbol_case('>', type, token_punctuator_single_greater);
+				token_symbol_assign_if(current[1] == '>', compound, token_punctuator_multi_greater_greater);
+				token_symbol_assign_if(current[1] == '=', compound, token_punctuator_multi_greater_equal);
+				break;
+				token_hashed_symbol_case('=', type, token_punctuator_single_equal);
+				token_symbol_assign_if(current[1] == '=', compound, token_punctuator_multi_equal_equal);
+				break;
+				token_hashed_symbol_case('#', type, token_punctuator_single_hash);
+				token_symbol_assign_if(current[1] == '#', compound, token_punctuator_multi_hash_hash);
+				break;
+			}
+		}
+
+		fck_assert(type != token_punctuator_single_invalid);
+
+		if (compound == token_punctuator_multi_invalid)
+		{
+			*out_len      = 1;
+			*out_category = token_category_punctuator_single;
+			*out_type     = token_to_any(type);
+			return;
 		}
 	}
-	if (type == token_punctuator_invalid)
 	{
-		*out_len  = 1;
-		*out_type = token_punctuator_invalid;
-		fck_assert(0);
-		return;
-	}
+		// From this point onward we are either a double or triple multi punctuator! :)
+		// Except when we do not find a third dot. Oh well
+		token_punctuator_multi_type type = token_punctuator_multi_invalid;
 
-	if (compound == token_punctuator_invalid)
-	{
-		*out_len  = 1;
-		*out_type = type;
-		return;
-	}
+		switch (compound)
+		{
+		default:
+			break;
+		case token_punctuator_multi_ellipsis: {
+			token_symbol_assign_if(current[2] == '.', type, token_punctuator_multi_ellipsis);
+			*out_len      = 1;
+			*out_category = token_category_punctuator_single;
+			*out_type     = token_to_any(token_punctuator_single_dot);
+			return;
+		}
+		case token_punctuator_multi_greater_greater:
+			token_symbol_assign_if(current[2] == '=', type, token_punctuator_multi_greater_greater_equal);
+			break;
+		case token_punctuator_multi_less_less:
+			token_symbol_assign_if(current[2] == '=', type, token_punctuator_multi_less_less_equal);
+			break;
+		}
 
-	type = token_punctuator_invalid;
+		if (type == token_punctuator_multi_invalid)
+		{
+			*out_category = token_category_punctuator_multi;
+			*out_len      = 2;
+			*out_type     = token_to_any(compound);
+			return;
+		}
 
-	switch (compound)
-	{
-	case token_punctuator_ellipsis: {
-		token_symbol_assign_if(current[2] == '.', type, token_punctuator_ellipsis);
-		*out_len  = 1;
-		*out_type = type;
-		return;
+		*out_len  = 3;
+		*out_type = token_to_any(type);
 	}
-	case token_punctuator_greater_greater:
-		token_symbol_assign_if(current[2] == '=', type, token_punctuator_greater_greater_equal);
-		break;
-	case token_punctuator_less_less:
-		token_symbol_assign_if(current[2] == '=', type, token_punctuator_less_less_equal);
-		break;
-	}
-
-	if (type == token_punctuator_invalid)
-	{
-		*out_len  = 2;
-		*out_type = compound;
-		return;
-	}
-
-	*out_len  = 3;
-	*out_type = type;
 }
 
-static char *preprocessor_directive(char *begin, char *end, xtoken **tokens)
+static char *preprocessor_directive(char *begin, char *end, token_object *out_token)
 {
 	token_preprocessor_type type = token_preprocessor_invalid;
 	const fckc_size_t       len  = end - begin;
@@ -636,20 +602,18 @@ static char *preprocessor_directive(char *begin, char *end, xtoken **tokens)
 		//{
 		//	type = token_preprocessor_warning;
 		// }
-		else if (memcmp(begin, "defined", len) == 0)
-		{
-			type = token_preprocessor_defined;
-		}
-		break;
-
-	case 8:
-		if (memcmp(begin, "elifdef", len) == 0)
+		else if (memcmp(begin, "elifdef", len) == 0)
 		{
 			type = token_preprocessor_elifdef;
 		}
+		// This is actually not a directive...
+		// else if (memcmp(begin, "defined", len) == 0)
+		//{
+		//	type = token_preprocessor_defined;
+		//}
 		break;
 
-	case 9:
+	case 8:
 		if (memcmp(begin, "elifndef", len) == 0)
 		{
 			type = token_preprocessor_elifndef;
@@ -664,276 +628,12 @@ static char *preprocessor_directive(char *begin, char *end, xtoken **tokens)
 	}
 
 	const source_text text = source_text_from_string_length(begin, len);
-	fck_dynarr_add(*tokens, token_create_preprocessor(&text, type));
+	*out_token             = token_create_preprocessor(&text, type);
 
-	return end;
+	return begin;
 }
 
-static char *preprocessor(char **cursor, char *eof, xtoken **tokens)
-{
-	char *current = *cursor;
-	fck_assert(*current == '#');
-
-	for (current = current + 1; current != eof; current++)
-	{
-		// We except any letter after # - If not we just scan until the end, which is super duper fine lol
-		char *begin = current;
-		if (*begin >= 'a' && *begin <= 'z')
-		{
-			for (current = current + 1; current != eof; current++)
-			{
-				char *end = current;
-				if (*end < 'a' || *end > 'z')
-				{
-					token_preprocessor_type type = token_preprocessor_invalid;
-					const fckc_size_t       len  = end - begin;
-					switch (len)
-					{
-					case 2:
-						if (memcmp(begin, "if", len) == 0)
-						{
-							type = token_preprocessor_if;
-						}
-						break;
-					case 4:
-						if (memcmp(begin, "else", len) == 0)
-						{
-							type = token_preprocessor_else;
-						}
-						else if (memcmp(begin, "elif", len) == 0)
-						{
-							type = token_preprocessor_elif;
-						}
-						else if (memcmp(begin, "line", len) == 0)
-						{
-							type = token_preprocessor_line;
-						}
-						break;
-
-					case 5:
-						if (memcmp(begin, "error", len) == 0)
-						{
-							type = token_preprocessor_error;
-						}
-						else if (memcmp(begin, "ifdef", len) == 0)
-						{
-							type = token_preprocessor_ifdef;
-						}
-						else if (memcmp(begin, "endif", len) == 0)
-						{
-							type = token_preprocessor_endif;
-						}
-						else if (memcmp(begin, "undef", len) == 0)
-						{
-							type = token_preprocessor_undef;
-						}
-						else if (memcmp(begin, "embed", len) == 0)
-						{
-							type = token_preprocessor_embed;
-						}
-						break;
-
-					case 6:
-						if (memcmp(begin, "define", len) == 0)
-						{
-							type = token_preprocessor_define;
-						}
-						else if (memcmp(begin, "ifndef", len) == 0)
-						{
-							type = token_preprocessor_ifndef;
-						}
-						else if (memcmp(begin, "pragma", len) == 0)
-						{
-							type = token_preprocessor_pragma;
-						}
-						break;
-
-					case 7:
-						if (memcmp(begin, "include", len) == 0)
-						{
-							type = token_preprocessor_include;
-						}
-						// else if (memcmp(begin, "warning", len) == 0)
-						//{
-						//	type = token_preprocessor_warning;
-						// }
-						else if (memcmp(begin, "defined", len) == 0)
-						{
-							type = token_preprocessor_defined;
-						}
-						break;
-
-					case 8:
-						if (memcmp(begin, "elifdef", len) == 0)
-						{
-							type = token_preprocessor_elifdef;
-						}
-						break;
-
-					case 9:
-						if (memcmp(begin, "elifndef", len) == 0)
-						{
-							type = token_preprocessor_elifndef;
-						}
-						break;
-					default:
-						return NULL;
-					}
-					if (type == token_preprocessor_invalid)
-					{
-						return NULL;
-					}
-
-					const source_text text = source_text_from_string_length(begin, len);
-					fck_dynarr_add(*tokens, token_create_preprocessor(&text, type));
-
-					if (type == token_preprocessor_include)
-					{
-						current = included_header_name(current, eof, tokens);
-					}
-					*cursor = current - 1;
-					return *cursor;
-				}
-			}
-		}
-	}
-	return eof;
-}
-
-static char *symbol(char **cursor, char *eof, xtoken **tokens)
-{
-	// TODO: Range check, but we can also just add a little buffer at the end of source for some convenience :)
-	// stand-alone only symbols
-	token_punctuator_type type     = token_punctuator_invalid;
-	token_punctuator_type compound = token_punctuator_invalid;
-
-	char *current = *cursor;
-	if (*current == '\n')
-	{
-		// Edge case for now... Just for now. I think I can do something better later
-		const source_text text = source_text_from_string_length(current, 1);
-		fck_dynarr_add(*tokens, token_create_punctuator(&text, token_punctuator_newline));
-		*cursor = current;
-		return *cursor;
-	}
-
-	switch (token_symbol_hash(current[0]))
-	{
-		{
-			// single-character possibilities
-			token_hashed_symbol_case_break('[', type, token_punctuator_lbracket);
-			token_hashed_symbol_case_break(']', type, token_punctuator_rbracket);
-			token_hashed_symbol_case_break('(', type, token_punctuator_lparen);
-			token_hashed_symbol_case_break(')', type, token_punctuator_rparen);
-			token_hashed_symbol_case_break('{', type, token_punctuator_lbrace);
-			token_hashed_symbol_case_break('}', type, token_punctuator_rbrace);
-			token_hashed_symbol_case_break('?', type, token_punctuator_question);
-			token_hashed_symbol_case_break(';', type, token_punctuator_semicolon);
-			token_hashed_symbol_case_break(':', type, token_punctuator_colon);
-			token_hashed_symbol_case_break(',', type, token_punctuator_comma);
-			token_hashed_symbol_case_break('~', type, token_punctuator_tilde);
-		}
-
-		{
-			// multi-character possibilities
-			token_hashed_symbol_case('.', type, token_punctuator_dot);
-			token_symbol_assign_if(current[1] == '.', compound, token_punctuator_ellipsis);
-			break;
-			token_hashed_symbol_case('+', type, token_punctuator_plus);
-			token_symbol_assign_if(current[1] == '+', compound, token_punctuator_plus_plus);
-			token_symbol_assign_if(current[1] == '=', compound, token_punctuator_plus_equal);
-			break;
-			token_hashed_symbol_case('-', type, token_punctuator_minus);
-			token_symbol_assign_if(current[1] == '-', compound, token_punctuator_minus_minus);
-			token_symbol_assign_if(current[1] == '=', compound, token_punctuator_minus_equal);
-			token_symbol_assign_if(current[1] == '>', compound, token_punctuator_arrow);
-			break;
-			token_hashed_symbol_case('%', type, token_punctuator_percent);
-			token_symbol_assign_if(current[1] == '=', compound, token_punctuator_percent_equal);
-			break;
-			token_hashed_symbol_case('*', type, token_punctuator_star);
-			token_symbol_assign_if(current[1] == '=', compound, token_punctuator_star_equal);
-			break;
-			token_hashed_symbol_case('/', type, token_punctuator_slash);
-			token_symbol_assign_if(current[1] == '=', compound, token_punctuator_slash_equal);
-			break;
-			token_hashed_symbol_case('^', type, token_punctuator_caret);
-			token_symbol_assign_if(current[1] == '=', compound, token_punctuator_caret_equal);
-			break;
-			token_hashed_symbol_case('&', type, token_punctuator_ampersand);
-			token_symbol_assign_if(current[1] == '&', compound, token_punctuator_ampersand_ampersand);
-			token_symbol_assign_if(current[1] == '=', compound, token_punctuator_ampersand_equal);
-			break;
-			token_hashed_symbol_case('|', type, token_punctuator_pipe);
-			token_symbol_assign_if(current[1] == '|', compound, token_punctuator_pipe_pipe);
-			token_symbol_assign_if(current[1] == '=', compound, token_punctuator_pipe_equal);
-			break;
-			token_hashed_symbol_case('!', type, token_punctuator_exclaim);
-			token_symbol_assign_if(current[1] == '=', compound, token_punctuator_exclaim_equal);
-			break;
-			token_hashed_symbol_case('<', type, token_punctuator_less);
-			token_symbol_assign_if(current[1] == '<', compound, token_punctuator_less_less);
-			token_symbol_assign_if(current[1] == '=', compound, token_punctuator_less_equal);
-			break;
-			token_hashed_symbol_case('>', type, token_punctuator_greater);
-			token_symbol_assign_if(current[1] == '>', compound, token_punctuator_greater_greater);
-			token_symbol_assign_if(current[1] == '=', compound, token_punctuator_greater_equal);
-			break;
-			token_hashed_symbol_case('=', type, token_punctuator_equal);
-			token_symbol_assign_if(current[1] == '=', compound, token_punctuator_equal_equal);
-			break;
-			token_hashed_symbol_case('#', type, token_punctuator_hash);
-			token_symbol_assign_if(current[1] == '#', compound, token_punctuator_hash_hash);
-			break;
-		}
-	}
-	if (type == token_punctuator_invalid)
-	{
-		return NULL;
-	}
-
-	if (compound == token_punctuator_invalid)
-	{
-		const source_text text = source_text_from_string_length(current, 1);
-		fck_dynarr_add(*tokens, token_create_punctuator(&text, type));
-		*cursor = current;
-		return *cursor;
-	}
-
-	type = token_punctuator_invalid;
-
-	switch (compound)
-	{
-	case token_punctuator_ellipsis: {
-		token_symbol_assign_if(current[2] == '.', type, token_punctuator_ellipsis);
-
-		const source_text text = source_text_from_string_length(current, 1);
-		fck_dynarr_add(*tokens, token_create_punctuator(&text, token_punctuator_dot));
-		return current;
-	}
-	case token_punctuator_greater_greater:
-		token_symbol_assign_if(current[2] == '=', type, token_punctuator_greater_greater_equal);
-		break;
-	case token_punctuator_less_less:
-		token_symbol_assign_if(current[2] == '=', type, token_punctuator_less_less_equal);
-		break;
-	}
-
-	if (type == token_punctuator_invalid)
-	{
-		const source_text text = source_text_from_string_length(current, 2);
-		fck_dynarr_add(*tokens, token_create_punctuator(&text, compound));
-		*cursor = current + 1;
-		return *cursor;
-	}
-
-	const source_text text = source_text_from_string_length(current, 3);
-	fck_dynarr_add(*tokens, token_create_punctuator(&text, type));
-	*cursor = current + 2;
-	return *cursor;
-}
-
-static void register_keyword(const char *str, token_keyword_type type)
+static void register_keyword(const char *str, token_category category, int type)
 {
 	fckc_size_t len  = strlen(str);
 	fckc_u64    hash = fck_hash(str, len);
@@ -944,9 +644,10 @@ static void register_keyword(const char *str, token_keyword_type type)
 		slot = (slot + 1) % fck_arraysize(keyword_table);
 	}
 
-	keyword_table[slot].raw  = str;
-	keyword_table[slot].len  = len;
-	keyword_table[slot].type = type;
+	keyword_table[slot].raw      = str;
+	keyword_table[slot].len      = len;
+	keyword_table[slot].category = category;
+	keyword_table[slot].type     = token_to_any(type);
 }
 
 static const token_keyword_entry *find_keyword(fckc_u64 hash, const char *value, fckc_size_t len)
@@ -968,716 +669,95 @@ static const token_keyword_entry *find_keyword(fckc_u64 hash, const char *value,
 
 void token_keywords_init(void)
 {
-	register_keyword("auto", token_keyword_auto);
-	register_keyword("break", token_keyword_break);
-	register_keyword("case", token_keyword_case);
-	register_keyword("char", token_keyword_char);
-	register_keyword("const", token_keyword_const);
-	register_keyword("continue", token_keyword_continue);
-	register_keyword("default", token_keyword_default);
-	register_keyword("do", token_keyword_do);
-	register_keyword("double", token_keyword_double);
-	register_keyword("else", token_keyword_else);
-	register_keyword("enum", token_keyword_enum);
-	register_keyword("extern", token_keyword_extern);
-	register_keyword("float", token_keyword_float);
-	register_keyword("for", token_keyword_for);
-	register_keyword("goto", token_keyword_goto);
-	register_keyword("if", token_keyword_if);
-	register_keyword("inline", token_keyword_inline);
-	register_keyword("int", token_keyword_int);
-	register_keyword("long", token_keyword_long);
-	register_keyword("register", token_keyword_register);
-	register_keyword("restrict", token_keyword_restrict);
-	register_keyword("return", token_keyword_return);
-	register_keyword("short", token_keyword_short);
-	register_keyword("signed", token_keyword_signed);
-	register_keyword("sizeof", token_keyword_sizeof);
-	register_keyword("static", token_keyword_static);
-	register_keyword("struct", token_keyword_struct);
-	register_keyword("switch", token_keyword_switch);
-	register_keyword("typedef", token_keyword_typedef);
-	register_keyword("union", token_keyword_union);
-	register_keyword("unsigned", token_keyword_unsigned);
-	register_keyword("void", token_keyword_void);
-	register_keyword("volatile", token_keyword_volatile);
-	register_keyword("while", token_keyword_while);
-	register_keyword("_Alignas", token_keyword_Alignas);
-	register_keyword("_Alignof", token_keyword_Alignof);
-	register_keyword("_Atomic", token_keyword_Atomic);
-	register_keyword("_Bool", token_keyword_Bool);
-	register_keyword("_Complex", token_keyword_Complex);
-	register_keyword("_Generic", token_keyword_Generic);
-	register_keyword("_Imaginary", token_keyword_Imaginary);
-	register_keyword("_Noreturn", token_keyword_Noreturn);
-	register_keyword("_Thread_local", token_keyword_Thread_local);
-	register_keyword("_Static_assert", token_keyword_Static_assert);
-}
-
-static char *identifier_or_keyword(char **current, char *eof, xtoken **tokens)
-{
-	char *checkpoint = *current;
-	if (!isalpha(*checkpoint) && *checkpoint != '_')
-	{
-		return NULL;
-	}
-	char *end = checkpoint + 1;
-	for (; end != eof; end++)
-	{
-		if (!isalnum(*end) && *end != '_')
-		{
-			break;
-		}
-	}
-	const fckc_size_t len = to_size_t(end - checkpoint);
-
-	const source_text text = source_text_from_string_length(checkpoint, len);
-	const fckc_u64    hash = fck_hash(checkpoint, len);
-
-	const token_keyword_entry *entry = find_keyword(hash, checkpoint, len);
-	if (entry)
-	{
-		fck_dynarr_add(*tokens, token_create_keyword(&text, entry->type));
-	}
-	else
-	{
-		fck_dynarr_add(*tokens, token_create_common(&text, token_common_identifier));
-	}
-	*current = end - 1;
-	return *current;
-}
-
-static source_text_state source_text_state_update(char *current, source_text_state state)
-{
-	switch (state)
-	{
-	case source_text_ignore: {
-		switch (*current)
-		{
-			source_text_state_any_to(state, source_text_code);
-		}
-	}
-	case source_text_code:
-		switch (*current)
-		{
-			source_text_state_transition_to('/', state, source_text_slash);
-			source_text_state_transition_to('"', state, source_text_string);
-			source_text_state_transition_to('\'', state, source_text_char);
-			source_text_state_transition_to('\\', state, source_text_backslash);
-		}
-		break;
-	case source_text_backslash:
-		switch (*current)
-		{
-			source_text_state_transition_to('\n', state, source_text_ignore);
-			// Technically a compiler error
-			source_text_state_any_to(state, source_text_code);
-		}
-		break;
-	case source_text_slash:
-		switch (*current)
-		{
-			source_text_state_transition_to('*', state, source_text_block_comment);
-			source_text_state_transition_to('/', state, source_text_line_comment);
-			source_text_state_transition_to('"', state, source_text_string);
-			source_text_state_transition_to('\'', state, source_text_char);
-			source_text_state_any_to(state, source_text_code);
-		}
-		break;
-	case source_text_block_comment:
-		switch (*current)
-		{
-			source_text_state_transition_to('*', state, source_text_star);
-		}
-		break;
-	case source_text_star:
-		switch (*current)
-		{
-			source_text_state_transition_to('/', state, source_text_ignore);
-			source_text_state_transition_to('*', state, source_text_star);
-			source_text_state_any_to(state, source_text_block_comment);
-		}
-		break;
-	case source_text_line_comment:
-		switch (*current)
-		{
-			source_text_state_transition_to('\n', state, source_text_ignore);
-		}
-		break;
-	case source_text_string:
-		switch (*current)
-		{
-			source_text_state_transition_to('\\', state, source_text_string_escaped);
-			source_text_state_transition_to('"', state, source_text_code);
-		}
-		break;
-	case source_text_string_escaped:
-		switch (*current)
-		{
-			source_text_state_any_to(state, source_text_string);
-		}
-		break;
-	case source_text_char:
-		switch (*current)
-		{
-			source_text_state_transition_to('\\', state, source_text_char_escaped);
-		case ('\''):
-			(state) = (source_text_code);
-			break;
-		}
-		break;
-	case source_text_char_escaped:
-		switch (*current)
-		{
-		default:
-			(state) = (source_text_char);
-			break;
-		}
-		break;
-	}
-	return state;
-}
-
-typedef struct chartype_debug
-{
-	fckc_u8 values[16];
-} chartype_debug;
-
-static char *preprocessor_or_symbol(char *current, char *eof, xtoken **tokens)
-{
-	for (char *at = current; at < eof; at++)
-	{
-		char *begin = at;
-		if (!symbol(&at, eof, tokens))
-		{
-			// Uuhh...
-			return NULL;
-		}
-	}
-	return eof;
-}
-
-static xtoken *generate_tokens_simd(char *source, char *eof)
-{
-	xtoken *result = fck_dynarr_new(xtoken, kll->system, 512);
-
-	const fckc_i128 mask_space = fck_simd_i128_set1_i8(chartype_space);
-	const fckc_i128 mask_digit = fck_simd_i128_set1_i8(chartype_digit);
-	const fckc_i128 mask_alpha = fck_simd_i128_set1_i8(chartype_alpha);
-	const fckc_i128 mask_punct = fck_simd_i128_set1_i8(chartype_punct);
-
-	const fckc_i128 space_mask            = fck_simd_i128_set1_i8(' ');
-	const fckc_i128 slash_mask            = fck_simd_i128_set1_i8('/');
-	const fckc_i128 return_mask           = fck_simd_i128_set1_i8('\r');
-	const fckc_i128 newline_mask          = fck_simd_i128_set1_i8('\n');
-	const fckc_i128 double_quotation_mask = fck_simd_i128_set1_i8('"');
-	const fckc_i128 single_qutation_mask  = fck_simd_i128_set1_i8('\'');
-	const fckc_i128 star_mask             = fck_simd_i128_set1_i8('*');
-	const fckc_i128 backslash_mask        = fck_simd_i128_set1_i8('\\');
-	const fckc_i128 hash_mask             = fck_simd_i128_set1_i8('#');
-	const fckc_i128 underscore_mask       = fck_simd_i128_set1_i8('_');
-	const fckc_i128 dot_mask              = fck_simd_i128_set1_i8('.');
-
-	struct
-	{
-		fckc_u8 backlash         : 1;
-		fckc_u8 single_quotation : 1;
-		fckc_u8 double_quotation : 1;
-		fckc_u8 line_comment     : 1;
-		fckc_u8 block_comment    : 1;
-
-		fckc_u8 identifier : 1;
-		fckc_u8 digit      : 1;
-		fckc_u8 punctuator : 1;
-	} carry = {0};
-
-	// struct
-	//{
-	//	fckc_u8 preprocessor : 1;
-	//	fckc_u8 unused       : 7;
-	// } setting = {0};
-
-	char *directive   = NULL;
-	char *accumulator = NULL;
-
-	const fckc_i128 mask_constant[2] = {
-		fck_simd_i128_zero(),
-		fck_simd_i128_ones(),
-	};
-
-	const fckc_i128 carry_constant[] = {
-		fck_simd_i128_zero(),
-		fck_simd_i128_set_i8(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF),
-	};
-
-	for (char *current = source; current < eof; current = current + 16)
-	{
-
-		fckc_i128 batch = fck_simd_i128_loadu(current);
-		fckc_i128 next  = fck_simd_i128_loadu(current + 1);
-
-		const fckc_i128 backslashes = fck_simd_i128_cmpeq_i8(batch, backslash_mask);
-
-		fckc_i128 newlines[] = {
-			fck_simd_i128_cmpeq_i8(batch, newline_mask),
-			fck_simd_i128_cmpeq_i8(next, newline_mask),
-		};
-
-		{
-			const fckc_i128 returns           = fck_simd_i128_cmpeq_i8(next, return_mask);
-			const fckc_i128 backslash_newline = fck_simd_i128_and(backslashes, newlines[1]);
-			fckc_i128       backslash_returns = fck_simd_i128_and(backslashes, returns);
-			fckc_i128       backslash_crlf    = fck_simd_i128_and(fck_simd_i128_bsll(backslash_returns, 1), newlines[1]);
-
-			fckc_i128 ignored_lf   = fck_simd_i128_bsll(backslash_newline, 1);
-			fckc_i128 ignored_crlf = fck_simd_i128_bsll(backslash_crlf, 1);
-
-			fckc_i128 carry_lf   = carry_constant[carry.backlash];
-			fckc_i128 carry_crlf = fck_simd_i128_bsll(fck_simd_i128_and(carry_lf, fck_simd_i128_cmpeq_i8(batch, return_mask)), 1);
-
-			fckc_i128 ignored = fck_simd_i128_or(fck_simd_i128_or(ignored_lf, ignored_crlf), fck_simd_i128_or(carry_lf, carry_crlf));
-
-			newlines[0] = fck_simd_i128_andnot(newlines[0], ignored);
-
-			const fckc_i128 active_escapes = fck_simd_i128_or(backslashes, fck_simd_i128_bsll(backslash_returns, 1));
-
-			// When carrying '\\''\r', we treat it as '\\'
-			carry.backlash = (fck_simd_i128_movemask_i8(active_escapes) >> 15) & 1;
-		}
-
-		fckc_i128 literals;
-		{
-			fckc_i128 single_quotes[] = {
-				fck_simd_i128_cmpeq_i8(batch, single_qutation_mask),
-				fck_simd_i128_cmpeq_i8(next, single_qutation_mask),
-			};
-
-			fckc_i128 double_quotes[] = {
-				fck_simd_i128_cmpeq_i8(batch, double_quotation_mask),
-				fck_simd_i128_cmpeq_i8(next, double_quotation_mask),
-			};
-
-			const fckc_i128 escaped = carry_constant[carry.backlash];
-
-			// ignore cases due to escaping -> These newlines need to get semantically skipped!
-			fckc_i128 escaped_single = fck_simd_i128_and(backslashes, single_quotes[1]);
-			escaped_single           = fck_simd_i128_or(escaped, fck_simd_i128_bsll(escaped_single, 1));
-			single_quotes[0]         = fck_simd_i128_andnot(single_quotes[0], escaped_single);
-
-			fckc_i128 escaped_double = fck_simd_i128_and(backslashes, double_quotes[1]);
-			escaped_double           = fck_simd_i128_or(escaped, fck_simd_i128_bsll(escaped_double, 1));
-			double_quotes[0]         = fck_simd_i128_andnot(double_quotes[0], escaped_double);
-
-			fckc_i128 string_literals = simd_prefix_xor(double_quotes[0]);
-			string_literals           = fck_simd_i128_xor(string_literals, mask_constant[carry.double_quotation]);
-
-			const fckc_i128 valid_single_quotes = fck_simd_i128_andnot(single_quotes[0], string_literals);
-
-			fckc_i128 char_literals = simd_prefix_xor(valid_single_quotes);
-			char_literals           = fck_simd_i128_xor(char_literals, mask_constant[carry.single_quotation]);
-
-			literals = fck_simd_i128_or(string_literals, char_literals);
-			literals = fck_simd_i128_or(literals, fck_simd_i128_bsll(literals, 1));
-			literals = fck_simd_i128_or(literals, carry_constant[carry.double_quotation]);
-
-			carry.double_quotation = (fck_simd_i128_movemask_i8(string_literals) >> 15) & 1;
-			carry.single_quotation = (fck_simd_i128_movemask_i8(char_literals) >> 15) & 1;
-		}
-
-		fckc_i128 block_comments;
-		fckc_i128 line_comments;
-		{
-			fckc_i128 slashes[] = {
-				fck_simd_i128_cmpeq_i8(batch, slash_mask),
-				fck_simd_i128_cmpeq_i8(next, slash_mask),
-			};
-			fckc_i128 stars[] = {
-				fck_simd_i128_cmpeq_i8(batch, star_mask),
-				fck_simd_i128_cmpeq_i8(next, star_mask),
-			};
-
-			// Mask away comments within literals
-			slashes[0] = fck_simd_i128_andnot(slashes[0], literals);
-
-			fckc_i128 block_comment_start = fck_simd_i128_and(slashes[0], stars[1]);
-			block_comment_start           = fck_simd_i128_or(block_comment_start, carry_constant[carry.block_comment]);
-
-			fckc_i128 line_comment_start = fck_simd_i128_and(slashes[0], slashes[1]);
-			line_comment_start           = fck_simd_i128_or(line_comment_start, carry_constant[carry.line_comment]);
-
-			const fckc_i128 block_comment_end = fck_simd_i128_and(stars[0], slashes[1]);
-			const fckc_i128 line_comment_end  = newlines[0];
-
-			block_comments = simd_prefix_or_reset(block_comment_start, block_comment_end);
-			line_comments  = simd_prefix_or_reset(line_comment_start, line_comment_end);
-
-			carry.block_comment = (fck_simd_i128_movemask_i8(block_comments) >> 15) & 1;
-			carry.line_comment  = (fck_simd_i128_movemask_i8(line_comments) >> 15) & 1;
-
-			block_comments = fck_simd_i128_or(block_comments, fck_simd_i128_bsll(block_comments, 2)); // ends with */
-			block_comments = fck_simd_i128_or(block_comments, carry_constant[carry.block_comment]);
-
-			line_comments = fck_simd_i128_or(line_comments, fck_simd_i128_bsll(line_comments, 1)); // ends with /n
-			line_comments = fck_simd_i128_or(line_comments, carry_constant[carry.line_comment]);
-		}
-
-		const fckc_i128 non_code =
-			fck_simd_i128_or(backslashes, fck_simd_i128_or(literals, fck_simd_i128_or(block_comments, line_comments)));
-
-		batch = fck_simd_i128_select(non_code, space_mask, batch);
-
-		fckc_u8         types[16];
-		const fckc_i128 chars = categorise_chars(batch);
-		fck_simd_i128_storeu(types, chars);
-
-		const int alphas = fck_simd_i128_movemask_i8(
-			fck_simd_i128_cmpgt_i8(fck_simd_i128_and(chars, fck_simd_i128_set1_i8(chartype_alpha)), mask_constant[0]));
-
-		const int digits = fck_simd_i128_movemask_i8(
-			fck_simd_i128_cmpgt_i8(fck_simd_i128_and(chars, fck_simd_i128_set1_i8(chartype_digit)), mask_constant[0]));
-
-		const int puncts = fck_simd_i128_movemask_i8(
-			fck_simd_i128_cmpgt_i8(fck_simd_i128_and(chars, fck_simd_i128_set1_i8(chartype_punct)), mask_constant[0]));
-
-		const int spaces = fck_simd_i128_movemask_i8(
-			fck_simd_i128_cmpgt_i8(fck_simd_i128_and(chars, fck_simd_i128_set1_i8(chartype_space)), mask_constant[0]));
-
-		const int underscores = fck_simd_i128_movemask_i8(fck_simd_i128_cmpeq_i8(batch, underscore_mask));
-		const int dots        = fck_simd_i128_movemask_i8(fck_simd_i128_cmpeq_i8(batch, dot_mask));
-
-		const int alnums = alphas | digits;
-
-		int mask = alphas | digits | puncts;
-		while (mask)
-		{
-			const int index = fck_lszcnt_u32(mask);
-
-			// Forced to get processed if accumulator exists!
-			char *raw = accumulator ? accumulator : current + index;
-
-			const int bit = 1 << index;
-
-			// This "conditional switch" just allows us to break out of if-statements into normal flow
-			tokenise_state_type state = tokenise_state_none;
-			conditional_switch
-			{
-				if (accumulator)
-				{
-					accumulator = NULL;
-					if (carry.identifier)
-					{
-						state = tokenise_state_identifier_or_keyword;
-						break;
-					}
-					if (carry.digit)
-					{
-						state = tokenise_state_integer_or_decimal_number;
-						break;
-					}
-					if (carry.punctuator)
-					{
-						state = tokenise_state_symbol;
-						break;
-					}
-					// TODO: Assert, unreachable!
-					break;
-				}
-				else
-				{
-					if ((alphas & bit) | (underscores & bit))
-					{
-						state = tokenise_state_identifier_or_keyword;
-						break;
-					}
-					if (digits & bit)
-					{
-						state = tokenise_state_integer_or_decimal_number;
-						break;
-					}
-					if (puncts & bit)
-					{
-						state = tokenise_state_symbol;
-						break;
-					}
-					if (spaces & bit)
-					{
-						// Hm. Idk. Maybe for newline and such later
-						state = tokenise_state_none;
-						break;
-					}
-				}
-			}
-
-			switch (state)
-			{
-			case tokenise_state_identifier_or_keyword: {
-				const int identifiers = underscores | alphas | digits;
-				const int smear       = ((bit - 1) & (carry.identifier - 1));
-				const int rest        = (identifiers | smear) & 0xFFFF;
-
-				carry.identifier = rest == 0xFFFF;
-				if (carry.identifier)
-				{
-					break;
-				}
-
-				const int consumed = fck_lsocnt_u32(rest);
-
-				char             *end = current + consumed;
-				const fckc_size_t len = to_size_t(end) - to_size_t(raw);
-				if (directive)
-				{
-					directive = NULL;
-					if (!preprocessor_directive(raw, end, &result))
-					{
-						return NULL;
-					}
-				}
-
-				const source_text          text  = source_text_from_string_length(raw, len);
-				const fckc_u64             hash  = fck_hash(raw, len);
-				const token_keyword_entry *entry = find_keyword(hash, raw, len);
-				// if we received #, run [raw, end] through preprocessor and be done with it!
-				if (entry)
-				{
-					fck_dynarr_add(result, token_create_keyword(&text, entry->type));
-				}
-				else
-				{
-					fck_dynarr_add(result, token_create_common(&text, token_common_identifier));
-				}
-				mask = mask & (~0U << consumed);
-				break;
-			}
-			case tokenise_state_integer_or_decimal_number: {
-				// TODO: Proper decimal handling, just not now!
-				// We have to reach the preprocessor and decimals are illegal in there anyway
-				const int digits = alnums | dots;
-				const int cutoff = bit - 1;
-				const int rest   = (digits | cutoff) & 0xFFFF;
-
-				carry.digit = rest == 0xFFFF;
-				if (carry.digit)
-				{
-					break;
-				}
-				const int decimal  = (dots | cutoff) & 0xFFFF;
-				const int consumed = fck_lsocnt_u32(rest);
-
-				const char       *end = current + consumed;
-				const fckc_size_t len = to_size_t(end) - to_size_t(raw);
-
-				const source_text text = source_text_from_string_length(raw, len);
-				const fckc_u64    hash = fck_hash(raw, len);
-
-				const token_constant_type type = decimal ? token_constant_decimal : token_constant_integer;
-				fck_dynarr_add(result, token_create_constant(&text, type));
-				mask = mask & (~0U << consumed);
-				break;
-			}
-			case tokenise_state_symbol: {
-				const int smear = ((bit - 1) & (carry.punctuator - 1));
-				const int rest  = (puncts | smear) & 0xFFFF;
-
-				carry.punctuator = rest == 0xFFFF;
-				if (carry.punctuator)
-				{
-					break;
-				}
-
-				const int consumed = fck_lsocnt_u32(rest);
-				char     *end      = current + consumed;
-				for (char *at = raw; at < end; at++)
-				{
-					char *begin = at;
-					if (!symbol(&at, eof, &result))
-					{
-						// Uuhh...
-						break;
-					}
-				}
-
-				if (end[-1] == '#')
-				{
-					directive = end - 1;
-				}
-
-				mask = mask & (~0U << consumed);
-				break;
-			}
-			default: {
-				mask = mask & (mask - 1);
-				break;
-			}
-			}
-
-			if (carry.identifier || carry.digit || carry.punctuator)
-			{
-				// Gets carried over through raw
-				accumulator = raw;
-				// we are completely done here
-				break;
-			}
-		}
-	}
-	return result;
-}
-
-static xtoken *generate_tokens_from_source(char *source, char *eof)
-{
-	source_text_state state = source_text_code;
-
-	xtoken *result = fck_dynarr_new(xtoken, kll->system, 512);
-
-	char *literal = source;
-	for (char *current = source; current != eof; current = current + 1)
-	{
-		source_text_state previous = state;
-
-		state = source_text_state_update(current, state);
-
-		// We can completely ignore escaped string since that becomes part of the string
-		// We can completely ignore escaped char since that becomes part of the char
-		// We can completely ignore star since transitions into star only happen within comments
-		// Obviously we can ignore comments
-		// If we transitioned away from code, we know we are not in code anymore
-		conditional_switch
-		{
-			// Very important edge case...
-			if (previous == source_text_slash && state != source_text_block_comment && state != source_text_line_comment)
-			{
-				// dumb edge case cause slash can be division and comment-related
-				// We know previous was a slash, we know that it cannot be a comment
-				// We can have other stuff after the slash - for some reason
-				// We just re-simulate the symbol logic and before that we retract current
-				// What a fucking mess
-				char *prev = current - 1;
-				char *next = symbol(&prev, eof, &result);
-				fck_assert(next && "We should know better.");
-				// Umm... we leave current alone sine we only re-process piece of shit /
-				break;
-			}
-
-			// Hot path
-			if (state == source_text_code)
-			{
-				conditional_switch
-				{
-					const source_text text = source_text_from_string_string(literal, current);
-					if (previous == source_text_char)
-					{
-						fck_dynarr_add(result, token_create_constant(&text, token_constant_char));
-						break;
-					}
-
-					if (previous == source_text_string)
-					{
-						fck_dynarr_add(result, token_create_constant(&text, token_constant_string));
-						break;
-					}
-
-					if (*current == '#')
-					{
-						if (!preprocessor(&current, eof, &result))
-						{
-							const source_text text = source_text_from_string_length(current, 1);
-							fck_dynarr_add(result, token_create_punctuator(&text, token_punctuator_hash));
-						}
-						break;
-					}
-
-					if (!identifier_or_keyword(&current, eof, &result))
-					{
-						if (!number(&current, eof, &result))
-						{
-							chartype ct = isspace(*current);
-							if (ct)
-							{
-								if (*current == '\n')
-								{
-									const source_text text = source_text_from_string_length(current, 1);
-									fck_dynarr_add(result, token_create_punctuator(&text, token_punctuator_newline));
-								}
-								break;
-							}
-							if (!symbol(&current, eof, &result))
-							{
-								break;
-							}
-						}
-					}
-				}
-				break;
-			}
-
-			// Usual
-			if (previous == source_text_code && state == source_text_string)
-			{
-				// Congrats, we got a string!
-				literal = current;
-				break;
-			}
-
-			// Usual
-			if (previous == source_text_code && state == source_text_char)
-			{
-				// Congrats, we got a char!
-				literal = current;
-				break;
-			}
-		}
-	}
-	return result;
+	register_keyword("auto", token_category_keyword_standard, token_keyword_standard_auto);
+	register_keyword("break", token_category_keyword_standard, token_keyword_standard_break);
+	register_keyword("case", token_category_keyword_standard, token_keyword_standard_case);
+	register_keyword("char", token_category_keyword_standard, token_keyword_standard_char);
+	register_keyword("const", token_category_keyword_standard, token_keyword_standard_const);
+	register_keyword("continue", token_category_keyword_standard, token_keyword_standard_continue);
+	register_keyword("default", token_category_keyword_standard, token_keyword_standard_default);
+	register_keyword("do", token_category_keyword_standard, token_keyword_standard_do);
+	register_keyword("double", token_category_keyword_standard, token_keyword_standard_double);
+	register_keyword("else", token_category_keyword_standard, token_keyword_standard_else);
+	register_keyword("enum", token_category_keyword_standard, token_keyword_standard_enum);
+	register_keyword("extern", token_category_keyword_standard, token_keyword_standard_extern);
+	register_keyword("float", token_category_keyword_standard, token_keyword_standard_float);
+	register_keyword("for", token_category_keyword_standard, token_keyword_standard_for);
+	register_keyword("goto", token_category_keyword_standard, token_keyword_standard_goto);
+	register_keyword("if", token_category_keyword_standard, token_keyword_standard_if);
+	register_keyword("int", token_category_keyword_standard, token_keyword_standard_int);
+	register_keyword("long", token_category_keyword_standard, token_keyword_standard_long);
+	register_keyword("register", token_category_keyword_standard, token_keyword_standard_register);
+	register_keyword("return", token_category_keyword_standard, token_keyword_standard_return);
+	register_keyword("short", token_category_keyword_standard, token_keyword_standard_short);
+	register_keyword("signed", token_category_keyword_standard, token_keyword_standard_signed);
+	register_keyword("sizeof", token_category_keyword_standard, token_keyword_standard_sizeof);
+	register_keyword("static", token_category_keyword_standard, token_keyword_standard_static);
+	register_keyword("struct", token_category_keyword_standard, token_keyword_standard_struct);
+	register_keyword("switch", token_category_keyword_standard, token_keyword_standard_switch);
+	register_keyword("typedef", token_category_keyword_standard, token_keyword_standard_typedef);
+	register_keyword("union", token_category_keyword_standard, token_keyword_standard_union);
+	register_keyword("unsigned", token_category_keyword_standard, token_keyword_standard_unsigned);
+	register_keyword("void", token_category_keyword_standard, token_keyword_standard_void);
+	register_keyword("volatile", token_category_keyword_standard, token_keyword_standard_volatile);
+	register_keyword("while", token_category_keyword_standard, token_keyword_standard_while);
+
+	// TODO: There also some aliases I should consider, such as alignof and... should I include offsetof?
+	register_keyword("inline", token_category_keyword_extended, token_keyword_extended_inline);
+	register_keyword("restrict", token_category_keyword_extended, token_keyword_extended_restrict);
+	register_keyword("_Alignas", token_category_keyword_extended, token_keyword_extended_Alignas);
+	register_keyword("_Alignof", token_category_keyword_extended, token_keyword_extended_Alignof);
+	register_keyword("_Atomic", token_category_keyword_extended, token_keyword_extended_Atomic);
+	register_keyword("_Bool", token_category_keyword_extended, token_keyword_extended_Bool);
+	register_keyword("_Complex", token_category_keyword_extended, token_keyword_extended_Complex);
+	register_keyword("_Generic", token_category_keyword_extended, token_keyword_extended_Generic);
+	register_keyword("_Imaginary", token_category_keyword_extended, token_keyword_extended_Imaginary);
+	register_keyword("_Noreturn", token_category_keyword_extended, token_keyword_extended_Noreturn);
+	register_keyword("_Thread_local", token_category_keyword_extended, token_keyword_extended_Thread_local);
+	register_keyword("_Static_assert", token_category_keyword_extended, token_keyword_extended_Static_assert);
 }
 
 // TODO: export
-void tokens_print(xtoken *tokens, fckc_size_t count)
+void tokens_print(token_soa *soa)
 {
+	source_text      *text;
+	token            *tokens;
+	const fckc_size_t count = token_soa_split(soa, &text, &tokens);
+
 	for (fckc_size_t index = 0; index < count; index++)
 	{
-		const xtoken *tok = tokens + index;
-		const char   *raw = source_text_get(&tok->text);
-		if (tok->category == token_category_punctuator)
+		const token       *tok  = tokens + index;
+		const source_text *raw  = text + index;
+		const char        *cstr = source_text_get(raw);
+		if (tok->category == token_category_punctuator_single)
 		{
-			if (tok->as.punctuator == token_punctuator_newline)
+			if (tok->type == token_punctuator_single_newline)
 			{
 				printf("\n");
 				continue;
 			}
-			if (tok->as.punctuator == token_punctuator_semicolon)
+			if (tok->type == token_punctuator_single_semicolon)
 			{
 				printf("\n");
 				continue;
 			}
 		}
-		printf("%.*s ", to_int(tok->text.len), raw);
+		printf("%.*s ", to_int(raw->len), cstr);
 	}
 }
 
-char *text_buffer_create(struct kll_allocator *allocator, fckc_size_t len)
+fckc_size_t text_buffer_create(struct kll_allocator *allocator, fckc_size_t len, char **out_result)
 {
 	// For the sake of vectorisation
 	const fckc_size_t padding   = 64;
 	const fckc_size_t preferred = fckc_align(len + padding + 1, 16);
 
-	// TODO: we may have to do extra alignment :)
 	char *buffer = (char *)kll_malloc(kll->system, preferred);
 	memset(buffer + len, 0, to_size_t(preferred - len));
 
-	return buffer;
+	*out_result = buffer;
+	return preferred;
 }
-
-typedef struct token_chunk_carry
-{
-	fckc_u8 backlash : 1;
-	// fckc_u8 single_quotation : 1;
-	// fckc_u8 double_quotation : 1;
-	// fckc_u8 line_comment : 1;
-	// fckc_u8 block_comment : 1;
-	// fckc_u8 identifier : 1;
-	// fckc_u8 digit : 1;
-	// fckc_u8 punctuator : 1;
-} token_chunk_carry;
 
 // static int compute_flag_mask(fckc_i128 state, fckc_i128 mask)
 //{
@@ -1686,7 +766,93 @@ typedef struct token_chunk_carry
 // }
 #define compute_flag_mask(state, mask) fck_simd_i128_movemask_i8(fck_simd_i128_cmpeq_i8(fck_simd_i128_and(state, mask), mask))
 
-xtoken *generate_tokens_simd_v3(char *source)
+char *tokens_splice_escaped_newlines(kll_allocator *persistent, char *source, fckc_size_t len)
+{
+	char       *result  = (char *)kll_malloc(persistent, len + 1);
+	fckc_size_t written = 0;
+
+	const fckc_i128 newline         = fck_simd_i128_set1_i8('\n');
+	const fckc_i128 carriage_return = fck_simd_i128_set1_i8('\r');
+	const fckc_i128 backslash       = fck_simd_i128_set1_i8('\\');
+
+	fckc_i128 splice_carriage_return = fck_simd_i128_zero();
+	fckc_i128 splice_newline         = fck_simd_i128_zero();
+
+	int         masks[16];
+	fckc_size_t batches_count = 0;
+
+	const char *end         = source + len;
+	const char *copy_from   = source;
+	const char *batch_start = source;
+
+	for (const char *cursor = source; cursor < end; cursor += 16)
+	{
+		const fckc_i128 original[] = {
+			fck_simd_i128_loadu(cursor + 0),
+			fck_simd_i128_loadu(cursor + 1),
+			fck_simd_i128_loadu(cursor + 2),
+		};
+
+		const fckc_i128 backslashes             = fck_simd_i128_cmpeq_i8(original[0], backslash);
+		const fckc_i128 next_is_carriage_return = fck_simd_i128_cmpeq_i8(original[1], carriage_return);
+		const fckc_i128 next_is_newline         = fck_simd_i128_cmpeq_i8(original[1], newline);
+		const fckc_i128 two_ahead_is_newline    = fck_simd_i128_cmpeq_i8(original[2], newline);
+
+		const fckc_i128 carriage_return_then_newline = fck_simd_i128_and(next_is_carriage_return, two_ahead_is_newline);
+		const fckc_i128 spliced_crlf                 = fck_simd_i128_and(backslashes, carriage_return_then_newline);
+		const fckc_i128 spliced_newline              = fck_simd_i128_and(backslashes, next_is_newline);
+
+		const fckc_i128 ignored_crlf     = fck_simd_i128_or(fck_simd_i128_bsll(spliced_crlf, 1), splice_carriage_return);
+		const fckc_i128 newline_splice   = fck_simd_i128_or(spliced_newline, ignored_crlf);
+		const fckc_i128 ignored_newlines = fck_simd_i128_or(fck_simd_i128_bsll(newline_splice, 1), splice_newline);
+
+		splice_carriage_return = fck_simd_i128_bsrl(spliced_crlf, 15);
+		splice_newline         = fck_simd_i128_bsrl(newline_splice, 15);
+
+		const fckc_i128 spliced_backslashes = fck_simd_i128_or(spliced_newline, spliced_crlf);
+		const fckc_i128 spliced_mask        = fck_simd_i128_or(spliced_backslashes, fck_simd_i128_or(ignored_crlf, ignored_newlines));
+
+		masks[batches_count++] = fck_simd_i128_movemask_i8(spliced_mask) & 0xFFFF;
+
+		if (batches_count == fck_arraysize(masks) || cursor + 16 >= end)
+		{
+			for (fckc_size_t b = 0; b < batches_count; b++)
+			{
+				int         mask = masks[b];
+				const char *at   = batch_start + b * 16;
+
+				while (mask)
+				{
+					const int         bit       = fck_lszcnt_u32(mask);
+					const char       *splice_at = at + bit;
+					const fckc_size_t keep      = (fckc_size_t)(splice_at - copy_from);
+					if (keep > 0)
+					{
+						memcpy(result + written, copy_from, keep);
+						written += keep;
+					}
+					copy_from = splice_at + 1;
+					mask      = mask & (mask - 1);
+				}
+			}
+
+			batches_count = 0;
+			batch_start   = cursor + 16;
+		}
+	}
+
+	const fckc_size_t tail = (fckc_size_t)(end - copy_from);
+	if (tail > 0)
+	{
+		memcpy(result + written, copy_from, tail);
+		written += tail;
+	}
+
+	result[written] = '\0';
+	return result;
+}
+
+token_soa *tokenise_simd(struct kll_allocator *allocator, char *source)
 {
 	const fckc_i128 newline         = fck_simd_i128_set1_i8('\n');
 	const fckc_i128 carriage_return = fck_simd_i128_set1_i8('\r');
@@ -1708,8 +874,14 @@ xtoken *generate_tokens_simd_v3(char *source)
 
 	const fckc_i128 mask_underscore = fck_simd_i128_set1_i8('_');
 	const fckc_i128 mask_dot        = fck_simd_i128_set1_i8('.');
-	const fckc_i128 mask_plus       = fck_simd_i128_set1_i8('+');
-	const fckc_i128 mask_minus      = fck_simd_i128_set1_i8('-');
+
+	const fckc_i128 mask_plus  = fck_simd_i128_set1_i8('+');
+	const fckc_i128 mask_minus = fck_simd_i128_set1_i8('-');
+	const fckc_i128 mask_e     = fck_simd_i128_set1_i8('e');
+	const fckc_i128 mask_p     = fck_simd_i128_set1_i8('p');
+
+	const fckc_i128 mask_0 = fck_simd_i128_set1_i8('0');
+	const fckc_i128 mask_x = fck_simd_i128_set1_i8('x');
 
 	const fckc_i128 mask_space = fck_simd_i128_set1_i8(chartype_space);
 	const fckc_i128 mask_digit = fck_simd_i128_set1_i8(chartype_digit);
@@ -1732,15 +904,30 @@ xtoken *generate_tokens_simd_v3(char *source)
 			fckc_u8 identifier    : 1;
 			fckc_u8 digit         : 1;
 			fckc_u8 punctuator    : 1;
+
+			// fckc_u8 header_name : 1;
 		} has;
 		fckc_u8 any : 8;
 	} carry = {0};
 
 	struct
 	{
-		fckc_i128 splice_carriage_return;
-		fckc_i128 splice_newline;
+		char *maybe_directive;
+
+		char *include;
+		char *preprocessor;
+		char *retry;
+
+		// Remove everything from that point on to end!
+		char       *header_name_source;
+		fckc_size_t header_name_token;
+	} hint = {0};
+
+	struct
+	{
 		fckc_i128 backslash;
+		fckc_i128 es;
+		fckc_i128 ps;
 	} simd_carry = {
 		fck_simd_i128_zero(),
 		fck_simd_i128_zero(),
@@ -1751,9 +938,8 @@ xtoken *generate_tokens_simd_v3(char *source)
 	// [char(0); char(8)]	-> ignored
 	// [char(14); char(31)]	-> ignored
 
-	xtoken *result = fck_dynarr_new(xtoken, kll->system, 512);
+	token_soa *result = token_soa_new(allocator, 512);
 
-	char *directive  = NULL;
 	char *checkpoint = NULL;
 	int   active     = 0xFFFF;
 
@@ -1761,24 +947,29 @@ xtoken *generate_tokens_simd_v3(char *source)
 	{
 		struct
 		{
-			int nulls;
-			int spaces;
-			int alphas;
-			int digits;
-			int puncts;
-			int underscores;
+			fckc_u16 nulls;
+			fckc_u16 spaces;
+			fckc_u16 alphas;
+			fckc_u16 digits;
+			fckc_u16 puncts;
+			fckc_u16 underscores;
 
 			// Used for numbers, might make sense to re-use them for symbols later
-			int dots;
-			int plus;
-			int minus;
+			fckc_u16 dots;
 
-			int newlines;
-			int double_quotes;
-			int single_quotes;
-			int line_comment_starts;
-			int block_comment_starts;
-			int block_comment_ends;
+			// e and p are just chars
+			// es and ps are the signs that follow e or p
+			fckc_u16 e;
+			fckc_u16 es;
+			fckc_u16 p;
+			fckc_u16 ps;
+
+			fckc_u16 newlines;
+			fckc_u16 double_quotes;
+			fckc_u16 single_quotes;
+			fckc_u16 line_comment_starts;
+			fckc_u16 block_comment_starts;
+			fckc_u16 block_comment_ends;
 		} chunk;
 
 		const fckc_i128 original[] = {
@@ -1826,93 +1017,108 @@ xtoken *generate_tokens_simd_v3(char *source)
 		fckc_i128       newlines    = fck_simd_i128_cmpeq_i8(original[0], newline);
 		const fckc_i128 backslashes = fck_simd_i128_cmpeq_i8(original[0], backslash);
 
-		fckc_i128 spliced_backslashes;
-		{
-			// Line splicing
-
-			// Char info setups to make good decisions!
-			const fckc_i128 next_is_carriage_return = fck_simd_i128_cmpeq_i8(original[1], carriage_return);
-			const fckc_i128 next_is_newline         = fck_simd_i128_cmpeq_i8(original[1], newline);
-			const fckc_i128 two_ahead_is_newline    = fck_simd_i128_cmpeq_i8(original[2], newline);
-
-			// Thanks Windows - \r\n then \\r\n
-			const fckc_i128 carriage_return_then_newline = fck_simd_i128_and(next_is_carriage_return, two_ahead_is_newline);
-			const fckc_i128 spliced_crlf                 = fck_simd_i128_and(backslashes, carriage_return_then_newline);
-			// Ok! - \\n
-			const fckc_i128 spliced_newline              = fck_simd_i128_and(backslashes, next_is_newline);
-
-			// THANK YOU SO FUCKING MUCH WINDOWS
-			const fckc_i128 ignored_crlf     = fck_simd_i128_or(fck_simd_i128_bsll(spliced_crlf, 1), simd_carry.splice_carriage_return);
-			const fckc_i128 newline_splice   = fck_simd_i128_or(spliced_newline, ignored_crlf);
-			const fckc_i128 ignored_newlines = fck_simd_i128_or(fck_simd_i128_bsll(newline_splice, 1), simd_carry.splice_newline);
-
-			simd_carry.splice_carriage_return = fck_simd_i128_bsrl(spliced_crlf, 15);
-			simd_carry.splice_newline         = fck_simd_i128_bsrl(newline_splice, 15);
-
-			spliced_backslashes = fck_simd_i128_or(spliced_newline, spliced_crlf);
-
-			const fckc_i128 spliced = fck_simd_i128_or(spliced_backslashes, fck_simd_i128_or(ignored_crlf, ignored_newlines));
-
-			newlines = fck_simd_i128_andnot(newlines, ignored_newlines);
-			chars    = fck_simd_i128_select(spliced, mask_space, chars);
-		}
-
 		fckc_i128 escaped_characters;
 		{
-			const fckc_i128 quote_backslashes = fck_simd_i128_andnot(backslashes, spliced_backslashes);
+			const fckc_i128 quote_backslashes = backslashes;
 
 			const fckc_i128 effective_backslashes = fck_simd_i128_andnot(quote_backslashes, simd_carry.backslash);
-			const fckc_i128 odd_backslashes       = simd_prefix_xor_reset(effective_backslashes, fck_simd_i128_not(effective_backslashes));
+			const fckc_i128 odd_backslashes = fck_simd_prefix_xor_reset(effective_backslashes, fck_simd_i128_not(effective_backslashes));
 
-			escaped_characters   = fck_simd_i128_or(fck_simd_i128_bsll(odd_backslashes, 1), simd_carry.backslash);
+			escaped_characters = fck_simd_i128_or(fck_simd_i128_bsll(odd_backslashes, 1), simd_carry.backslash);
+
 			simd_carry.backslash = fck_simd_i128_bsrl(odd_backslashes, 15);
+		}
+
+		fckc_i128 e;
+		fckc_i128 p;
+		fckc_i128 es;
+		fckc_i128 ps;
+		{
+			const fckc_i128 lower_case = fck_simd_i128_or(original[0], to_lower);
+
+			e = fck_simd_i128_cmpeq_i8(lower_case, mask_e);
+			p = fck_simd_i128_cmpeq_i8(lower_case, mask_p);
+
+			const fckc_i128 e_or_p = fck_simd_i128_or(e, p);
+
+			const fckc_i128 next_minus = fck_simd_i128_cmpeq_i8(original[1], mask_minus);
+			const fckc_i128 next_plus  = fck_simd_i128_cmpeq_i8(original[1], mask_plus);
+			const fckc_i128 next_sign  = fck_simd_i128_or(next_minus, next_plus);
+
+			// 0x 0 0 0 0 0 0 0 0 - 0 0 0 0 0 0 0 FF
+			es = fck_simd_i128_and(e, next_sign);
+			ps = fck_simd_i128_and(p, next_sign);
+
+			// We need to remember the carry since the unshifted version is what needs to get carried
+			fckc_i128 ces = simd_carry.es;
+			fckc_i128 cps = simd_carry.ps;
+
+			simd_carry.es = fck_simd_i128_bsrl(es, 15);
+			simd_carry.ps = fck_simd_i128_bsrl(ps, 15);
+
+			// 0x 0 0 0 0 0 0 0 0 - 0 0 0 0 0 0 0 00 | FF 0 0 0 0 0 0 0 - 0 0 0 0 0 0 0
+			es = fck_simd_i128_or(fck_simd_i128_bsll(es, 1), ces);
+			ps = fck_simd_i128_or(fck_simd_i128_bsll(ps, 1), cps);
+
+			// exponent  = e_or_p;
+			//  Otherwise this is allowed
+			//  1e+2 // Can have signs
+			//
+			//  Ox prefix allows this
+			//  0x1e // Can NOT have signs
+			//  0x1p+2 // Can have signs
+			/// exponent = fck_simd_i128_or(exponent, fck_simd_i128_bsll(fck_simd_i128_and(e_or_p, next_sign), 1));
 		}
 
 		const fckc_i128 double_quotes   = fck_simd_i128_andnot(fck_simd_i128_cmpeq_i8(original[0], double_quote), escaped_characters);
 		const fckc_i128 single_quotes   = fck_simd_i128_andnot(fck_simd_i128_cmpeq_i8(original[0], single_quote), escaped_characters);
 		const fckc_i128 current_slashes = fck_simd_i128_cmpeq_i8(original[0], slash);
-		const fckc_i128 next_slashes    = fck_simd_i128_cmpeq_i8(original[1], slash);
 		const fckc_i128 current_stars   = fck_simd_i128_cmpeq_i8(original[0], star);
-		const fckc_i128 next_stars      = fck_simd_i128_cmpeq_i8(original[1], star);
+
+		const fckc_i128 next_slashes = fck_simd_i128_cmpeq_i8(original[1], slash);
+		const fckc_i128 next_stars   = fck_simd_i128_cmpeq_i8(original[1], star);
 
 		const fckc_i128 line_comment_starts  = fck_simd_i128_and(current_slashes, next_slashes);
 		const fckc_i128 block_comment_starts = fck_simd_i128_and(current_slashes, next_stars);
 		const fckc_i128 block_comment_ends   = fck_simd_i128_and(current_stars, next_slashes);
 
-		chunk.nulls       = fck_simd_i128_movemask_i8(fck_simd_i128_cmpeq_i8(original[0], fck_simd_i128_zero()));
-		chunk.spaces      = compute_flag_mask(chars, mask_space);
-		chunk.alphas      = compute_flag_mask(chars, mask_alpha);
-		chunk.digits      = compute_flag_mask(chars, mask_digit);
-		chunk.puncts      = compute_flag_mask(chars, mask_punct);
-		chunk.underscores = fck_simd_i128_movemask_i8(fck_simd_i128_cmpeq_i8(original[0], mask_underscore));
-		chunk.dots        = fck_simd_i128_movemask_i8(fck_simd_i128_cmpeq_i8(original[0], mask_dot));
+		chunk.nulls       = to_u16(fck_simd_i128_movemask_i8(fck_simd_i128_cmpeq_i8(original[0], fck_simd_i128_zero())));
+		chunk.spaces      = to_u16(compute_flag_mask(chars, mask_space));
+		chunk.alphas      = to_u16(compute_flag_mask(chars, mask_alpha));
+		chunk.digits      = to_u16(compute_flag_mask(chars, mask_digit));
+		chunk.puncts      = to_u16(compute_flag_mask(chars, mask_punct));
+		chunk.underscores = to_u16(fck_simd_i128_movemask_i8(fck_simd_i128_cmpeq_i8(original[0], mask_underscore)));
+		chunk.dots        = to_u16(fck_simd_i128_movemask_i8(fck_simd_i128_cmpeq_i8(original[0], mask_dot)));
+		chunk.e           = to_u16(fck_simd_i128_movemask_i8(e));
+		chunk.p           = to_u16(fck_simd_i128_movemask_i8(p));
+		chunk.es          = to_u16(fck_simd_i128_movemask_i8(es));
+		chunk.ps          = to_u16(fck_simd_i128_movemask_i8(ps));
+		// chunk.plus  = fck_simd_i128_movemask_i8(minuses);
+		// chunk.minus = fck_simd_i128_movemask_i8(minuses);
 
-		chunk.plus  = fck_simd_i128_movemask_i8(fck_simd_i128_cmpeq_i8(original[0], mask_plus));
-		chunk.minus = fck_simd_i128_movemask_i8(fck_simd_i128_cmpeq_i8(original[0], mask_minus));
-
-		chunk.newlines = fck_simd_i128_movemask_i8(newlines);
+		chunk.newlines = to_u16(fck_simd_i128_movemask_i8(newlines));
 
 		// If all of this is faster, I deserve a cookie
-		chunk.double_quotes        = fck_simd_i128_movemask_i8(double_quotes);
-		chunk.single_quotes        = fck_simd_i128_movemask_i8(single_quotes);
-		chunk.line_comment_starts  = fck_simd_i128_movemask_i8(line_comment_starts);
-		chunk.block_comment_starts = fck_simd_i128_movemask_i8(block_comment_starts);
-		chunk.block_comment_ends   = fck_simd_i128_movemask_i8(block_comment_ends);
+		chunk.double_quotes        = to_u16(fck_simd_i128_movemask_i8(double_quotes));
+		chunk.single_quotes        = to_u16(fck_simd_i128_movemask_i8(single_quotes));
+		chunk.line_comment_starts  = to_u16(fck_simd_i128_movemask_i8(line_comment_starts));
+		chunk.block_comment_starts = to_u16(fck_simd_i128_movemask_i8(block_comment_starts));
+		chunk.block_comment_ends   = to_u16(fck_simd_i128_movemask_i8(block_comment_ends));
 
 		// We handle these bad boys outside of puncts!
 		// TODO: Remove comments
-		chunk.puncts = chunk.puncts & ~chunk.double_quotes;
-		chunk.puncts = chunk.puncts & ~chunk.single_quotes;
+		chunk.puncts = to_u16(chunk.puncts & ~chunk.double_quotes);
+		chunk.puncts = to_u16(chunk.puncts & ~chunk.single_quotes);
 		// These sequences can never occur outside of comment-context, right?
-		chunk.puncts = chunk.puncts & ~chunk.line_comment_starts;
-		chunk.puncts = chunk.puncts & ~chunk.block_comment_starts;
-		chunk.puncts = chunk.puncts & ~chunk.block_comment_ends;
+		chunk.puncts = to_u16(chunk.puncts & ~chunk.line_comment_starts);
+		chunk.puncts = to_u16(chunk.puncts & ~chunk.block_comment_starts);
+		chunk.puncts = to_u16(chunk.puncts & ~chunk.block_comment_ends);
 
-		chunk.puncts = chunk.puncts | chunk.newlines;
+		chunk.puncts = to_u16(chunk.puncts | chunk.newlines);
 		{
 			// OHHH, I hate this. I hate this so much
 			const int identifier_characters = chunk.alphas | chunk.underscores | chunk.digits;
-			const int number_characters     = chunk.digits | chunk.alphas | chunk.underscores | chunk.dots | chunk.plus | chunk.minus;
+			const int decimal_characters    = chunk.digits | chunk.alphas | chunk.underscores | chunk.dots;
 			const int punct_characters      = chunk.puncts & ~chunk.underscores;
 
 			const int token_starts = chunk.alphas | chunk.digits | chunk.puncts | chunk.double_quotes | chunk.single_quotes |
@@ -1926,22 +1132,28 @@ xtoken *generate_tokens_simd_v3(char *source)
 			while (mask || checkpoint)
 			{
 				const int is_new_token = (checkpoint == NULL);
-				const int index        = is_new_token ? (int)fck_lszcnt_u32(mask) : 0;
+				const int index        = is_new_token ? fck_lszcnt_u32(mask) : 0;
 				const int bit          = 1 << index;
 				char     *raw          = is_new_token ? (cursor + index) : checkpoint;
+
+				int smear = is_new_token ? (bit - 1) : 0;
+
+				const fckc_size_t span = result->count;
 
 				tokenise_state_type state = tokenise_state_none;
 				conditional_switch
 				{
+					// conditional_case(hint.header_name, state, tokenise_state_header_name);
+
 					if (!is_new_token)
 					{
-						checkpoint = NULL;
+						checkpoint = NULL; // carry.any != 0, I think!
 						conditional_case(carry.has.line_comment, state, tokenise_state_line_comment);
 						conditional_case(carry.has.block_comment, state, tokenise_state_block_comment);
 						conditional_case(carry.has.single_quote, state, tokenise_state_char_literal);
 						conditional_case(carry.has.double_quote, state, tokenise_state_string_literal);
-						conditional_case(carry.has.identifier, state, tokenise_state_identifier_or_keyword);
-						conditional_case(carry.has.digit, state, tokenise_state_integer_or_decimal_number);
+						conditional_case(carry.has.identifier, state, tokenise_state_pp_or_id_or_keyword);
+						conditional_case(carry.has.digit, state, tokenise_state_number);
 						conditional_case(carry.has.punctuator, state, tokenise_state_symbol);
 						break;
 					}
@@ -1951,10 +1163,11 @@ xtoken *generate_tokens_simd_v3(char *source)
 						conditional_case(chunk.block_comment_starts & bit, state, tokenise_state_block_comment);
 						conditional_case(chunk.single_quotes & bit, state, tokenise_state_char_literal);
 						conditional_case(chunk.double_quotes & bit, state, tokenise_state_string_literal);
-						conditional_case((chunk.alphas | chunk.underscores) & bit, state, tokenise_state_identifier_or_keyword);
-						conditional_case(chunk.digits & bit, state, tokenise_state_integer_or_decimal_number);
+						conditional_case((chunk.alphas | chunk.underscores) & bit, state, tokenise_state_pp_or_id_or_keyword);
+						conditional_case(chunk.digits & bit, state, tokenise_state_number);
 						// Well, this sucks...
-						conditional_case((chunk.dots & bit) && isdigit(cursor[index + 1]), state, tokenise_state_integer_or_decimal_number);
+						conditional_case((chunk.dots & bit) && fck_isdigit(cursor[index + 1]), state, tokenise_state_number);
+
 						conditional_case(chunk.puncts & bit, state, tokenise_state_symbol);
 					}
 				}
@@ -1962,50 +1175,197 @@ xtoken *generate_tokens_simd_v3(char *source)
 
 				switch (state)
 				{
-				case tokenise_state_identifier_or_keyword: {
-					const int smear    = is_new_token ? (bit - 1) : 0;
+				case tokenise_state_pp_or_id_or_keyword: {
+					// This case is plagued with really weird state duplication
+					// Such as preprocessor and having the same info encoded in the token category/type
+
 					const int rest     = identifier_characters | smear;
-					const int consumed = (int)fck_lsocnt_u32(rest);
+					const int consumed = fck_lsocnt_u32(rest);
 
 					carry.has.identifier = (consumed == 16);
 					if (!carry.has.identifier)
 					{
 						char *end = cursor + consumed;
 
-						const fckc_size_t len = to_size_t(end - raw);
+						token_object created = {0};
 
-						if (!directive || !preprocessor_directive(raw, end, &result))
+						char *preprocessor = NULL;
+						// If check whether the next identifier string is a preprocessor-related
+						// AND we are NOT already in a preprocessor
+						if (hint.maybe_directive && !hint.preprocessor)
 						{
+							// We hit a '#', let's see if we got a preprocessor item
+							preprocessor = preprocessor_directive(raw, end, &created);
+						}
+
+						if (!preprocessor)
+						{
+							// We did not, bummer - Let's see if it is a keyword
+							const fckc_size_t          len   = to_size_t(end - raw);
 							const source_text          text  = source_text_from_string_length(raw, len);
 							const fckc_u64             hash  = fck_hash(raw, len);
 							const token_keyword_entry *entry = find_keyword(hash, raw, len);
 							// if we received #, run [raw, end] through preprocessor and be done with it!
 							if (entry)
 							{
-								fck_dynarr_add(result, token_create_keyword(&text, entry->type));
+								created = token_create_any(&text, entry->category, entry->type);
 							}
 							else
 							{
-								fck_dynarr_add(result, token_create_common(&text, token_common_identifier));
+								if (hint.preprocessor && len == 7 && memcmp(raw, "defined", len) == 0)
+								{
+									// AN ABSOLUTE FUCKING MAD EDGE CASE, ISN'T IT?!
+									created = token_create_preprocessor(&text, token_preprocessor_defined);
+								}
+								else
+								{
+									// Nope, no keyword, and no.. fucking edge case so it was an identifier
+									created = token_create_common(&text, token_common_identifier);
+								}
+							}
+							token_soa_add_from_object(allocator, &result, created);
+						}
+						else
+						{
+							// YAY - I guess
+							// Let's... Remember the preprocessor
+							hint.preprocessor = preprocessor;
+
+							source_text      *text;
+							token            *tok;
+							const fckc_size_t count = token_soa_split(result, &text, &tok);
+							fck_assert(count);
+
+							token *last = tok + count - 1;
+							fck_assert(last->category == token_category_punctuator_single && last->type == token_punctuator_single_hash);
+							last->category  = created.category;
+							last->type      = created.type;
+							// TODO: We are currently just priting the preprocessor directive without #
+							// since we can have "#    define" we need to re-calculate the text's len! :)
+							text[count - 1] = created.text;
+
+							//  Since we received a match on preprocessor, let's clear the hash
+							if (created.type == token_preprocessor_include)
+							{
+								hint.include            = raw;
+								hint.header_name_source = NULL;
+								hint.header_name_token  = 0;
 							}
 						}
-						directive = NULL;
+
+						// In any case, we clean up the directive_source hint
+						// Because, we already processed a hash ('#')-identifier sequence
+						// Nothing else can happen on that part...
+
+						// We either know or do not know we are a directive know
+						// We also know if we are include or not. MORE HINT PROCESSING!!
+						hint.maybe_directive = NULL;
 					}
-					mask &= (~0U << consumed);
+					mask = mask & (~0U << consumed);
 					break;
 				}
 
-				case tokenise_state_integer_or_decimal_number: {
+				case tokenise_state_symbol: {
+					// We only care about ctype size for now.
+					static const fckc_u8 valid_symbol_chars[128] = {
+						['\n'] = 1, ['['] = 1, [']'] = 1, ['('] = 1, [')'] = 1, ['{'] = 1, ['}'] = 1, ['?'] = 1, [';'] = 1,
+						[':'] = 1,  [','] = 1, ['~'] = 1, ['.'] = 1, ['+'] = 1, ['-'] = 1, ['%'] = 1, ['*'] = 1, ['/'] = 1,
+						['^'] = 1,  ['&'] = 1, ['|'] = 1, ['!'] = 1, ['<'] = 1, ['>'] = 1, ['='] = 1, ['#'] = 1,
+					};
+
+					const int rest     = punct_characters | smear;
+					const int consumed = (int)fck_lsocnt_u32(rest);
+
+					mask = mask & (~0U << consumed);
+
+					carry.has.punctuator = (consumed == 16);
+					if (carry.has.punctuator)
+					{
+						break;
+					}
+
+					char *end = cursor + consumed;
+
+					token_category category;
+					token_any_type punct_type;
+
+					for (char *at = raw; at < end;)
+					{
+						if (!valid_symbol_chars[*at])
+						{
+							const source_text text = source_text_from_string_length(at, 1);
+							token_soa_add_from_object(allocator, &result, token_create_invalid(&text));
+							at = at + 1;
+							continue;
+						}
+
+						fckc_size_t token_length = 0;
+						symbol_to_token(at, &token_length, &category, &punct_type);
+
+						// Newline terminates preprocessor!
+						if (category == token_category_punctuator_single && punct_type == to_int(token_punctuator_single_newline))
+						{
+							hint.preprocessor    = NULL;
+							// A new-line symbol can clear directive source... so... "#\n"... YES!
+							hint.maybe_directive = NULL;
+						}
+
+						const source_text text = source_text_from_string_length(at, token_length);
+						token_soa_add_from_object(allocator, &result, token_create_any(&text, category, punct_type));
+
+						at = at + token_length;
+					}
+
+					// We just care about the last hash - If any
+					// If we get ANY_SYMBOL HASH ANY_SYMBOL - we are out by any definition
+					if (category == token_category_punctuator_single && punct_type == token_to_any(token_punctuator_single_hash))
+					{
+						hint.maybe_directive = end - 1;
+					}
+					else
+					{
+						// Can really ANY symbol clear this... NOPE
+						// hint.directive_source = NULL;
+					}
+					// hint.directive_source = punct_type == token_punctuator_hash ? end - 1 : NULL;
+
+					if (category == token_category_punctuator_single && punct_type == token_to_any(token_punctuator_single_dot) ||
+					    !fck_isdigit(*end))
+					{
+						break;
+					}
+
+					result->count = result->count - 1;
+
+					raw   = end - 1;
+					smear = (1 << consumed) - 1;
+					// FALL THROUGH BABYYY!!
+				}
+				case tokenise_state_number: {
 					// Holy shit. All this really sucks...
-					int       smear    = is_new_token ? (bit - 1) : 0;
-					const int rest     = number_characters | smear;
+					// ALL OF THIS SHIT IS BROKEN!!!
+					// TODO: FIX IT
+					int rest = decimal_characters | smear;
+
+					// For both float and int
+					const int is_hex = (raw[0] == '0' && (raw[1] | 0x20) == 'x');
+					// TODO: ... raw[0] == '0' -> octal... FUCKING CHRIST!!
+					// TODO: ... raw[1] == 'b' -> binary... FUCKING CHRIST * 2!!
+					if (is_hex)
+					{
+						rest = rest | chunk.p | chunk.ps;
+					}
+					else
+					{
+						rest = rest | chunk.e | chunk.es;
+					}
+
 					const int consumed = (int)fck_lsocnt_u32(rest);
 
 					carry.has.digit = (consumed == 16);
 					if (!carry.has.digit)
 					{
 						// What a fucking nightmare...
-						const int  is_hex        = (raw[0] == '0' && (raw[1] | 0x20) == 'x');
 						const char exponent_char = is_hex ? 'p' : 'e';
 
 						int decimal = 0;
@@ -2024,78 +1384,36 @@ xtoken *generate_tokens_simd_v3(char *source)
 
 						const source_text         text = source_text_from_string_string(raw, end);
 						const token_constant_type type = decimal ? token_constant_decimal : token_constant_integer;
-						fck_dynarr_add(result, token_create_constant(&text, type));
+						token_soa_add_from_object(allocator, &result, token_create_constant(&text, type));
 					}
 
-					mask &= (~0U << consumed);
-					break;
-				}
-				case tokenise_state_symbol: {
-					// We only care about ctype size for now.
-					static const fckc_u8 valid_symbol_chars[128] = {
-						['\n'] = 1, ['['] = 1, [']'] = 1, ['('] = 1, [')'] = 1, ['{'] = 1, ['}'] = 1, ['?'] = 1, [';'] = 1,
-						[':'] = 1,  [','] = 1, ['~'] = 1, ['.'] = 1, ['+'] = 1, ['-'] = 1, ['%'] = 1, ['*'] = 1, ['/'] = 1,
-						['^'] = 1,  ['&'] = 1, ['|'] = 1, ['!'] = 1, ['<'] = 1, ['>'] = 1, ['='] = 1, ['#'] = 1,
-					};
-
-					const int smear    = is_new_token ? (bit - 1) : 0;
-					const int rest     = punct_characters | smear;
-					const int consumed = (int)fck_lsocnt_u32(rest);
-
-					carry.has.punctuator = (consumed == 16);
-					if (!carry.has.punctuator)
-					{
-						char *end = cursor + consumed;
-
-						token_punctuator_type punct_type = token_punctuator_invalid;
-						for (char *at = raw; at < end;)
-						{
-							if (!valid_symbol_chars[*at])
-							{
-								// :(
-								punct_type             = token_punctuator_invalid;
-								const source_text text = source_text_from_string_length(at, 1);
-								fck_dynarr_add(result, token_create_punctuator(&text, punct_type));
-								at = at + 1;
-								continue;
-							}
-
-							fckc_size_t token_length = 0;
-							symbol_to_token(at, &token_length, &punct_type);
-
-							const source_text text = source_text_from_string_length(at, token_length);
-							fck_dynarr_add(result, token_create_punctuator(&text, punct_type));
-
-							at = at + token_length;
-						}
-
-						directive = punct_type == token_punctuator_hash ? end - 1 : NULL;
-						directive = punct_type != token_punctuator_newline ? directive : NULL;
-					}
-
-					mask &= (~0U << consumed);
+					mask = mask & (~0U << consumed);
 					break;
 				}
 
 				case tokenise_state_line_comment: {
+					// TODO: There has to be a nicer way for the closing part
 					const int closing = (chunk.newlines | chunk.nulls) & (is_new_token ? (~0U << (index + 2)) : 0xFFFF);
 
-					const int         consumed = (int)fck_lszcnt_u32(closing) + 1;
+					// Line comment gets TERMINATED by newline, but we cannot skip processing newline. SAD
+					const int         consumed = (int)fck_lszcnt_u32(closing);
 					const char       *end      = cursor + consumed;
 					const fckc_size_t len      = to_size_t(end - raw);
 
 					carry.has.line_comment = (closing == 0);
 					if (!carry.has.line_comment)
 					{
-						const source_text text = source_text_from_string_length(end - 1, 1);
-						fck_dynarr_add(result, token_create_punctuator(&text, token_punctuator_newline));
+						// We should never inject symbols for convenience
+						// const source_text text = source_text_from_string_length(end - 1, 1);
+						// token_soa_add_from_object(&result, token_create_punctuator(&text, token_punctuator_newline));
 					}
 
-					mask &= (~0U << consumed);
+					mask = mask & (~0U << consumed);
 					break;
 				}
 
 				case tokenise_state_block_comment: {
+					// TODO: There has to be a nicer way for the closing part
 					const int closing = (chunk.block_comment_ends | chunk.nulls) & (is_new_token ? (~0U << (index + 2)) : resume_mask);
 
 					const int         consumed = (int)fck_lszcnt_u32(closing) + 2;
@@ -2120,15 +1438,16 @@ xtoken *generate_tokens_simd_v3(char *source)
 						else
 						{
 							// const source_text text = source_text_from_string_length(end, 1);
-							// fck_dynarr_add(result, token_create_punctuator(&text, token_punctuator_newline));
+							// token_soa_add_from_object(&result, token_create_punctuator(&text, token_punctuator_newline));
 						}
 					}
 
-					mask &= (~0U << consumed);
+					mask = mask & (~0U << consumed);
 					break;
 				}
 
 				case tokenise_state_string_literal: {
+					// TODO: There has to be a nicer way for the closing part
 					const int closing = (chunk.double_quotes | chunk.nulls) & (is_new_token ? (~0U << (index + 1)) : 0xFFFF);
 
 					const int consumed = (int)fck_lszcnt_u32(closing) + 1;
@@ -2137,45 +1456,137 @@ xtoken *generate_tokens_simd_v3(char *source)
 					if (!carry.has.double_quote)
 					{
 						const char       *end  = cursor + consumed;
-						const source_text text = source_text_from_string_string(raw, end);
-						fck_dynarr_add(result, token_create_constant(&text, token_constant_string));
+						const source_text text = source_text_from_string_string(raw + 1, end - 1);
+						token_soa_add_from_object(allocator, &result, token_create_constant(&text, token_constant_string));
 					}
 
-					mask &= (~0U << consumed);
+					mask = mask & (~0U << consumed);
 					break;
 				}
 
 				case tokenise_state_char_literal: {
+					// TODO: There has to be a nicer way for the closing part
 					const int closing = (chunk.single_quotes | chunk.nulls) & (is_new_token ? (~0U << (index + 1)) : 0xFFFF);
 
-					const int         consumed = (int)fck_lszcnt_u32(closing) + 1;
-					const char       *end      = cursor + consumed;
-					const fckc_size_t len      = to_size_t(end - raw);
+					const int   consumed = (int)fck_lszcnt_u32(closing) + 1;
+					const char *end      = cursor + consumed;
 
 					carry.has.single_quote = (closing == 0);
 					if (!carry.has.single_quote)
 					{
 						const char       *end  = cursor + consumed;
-						const source_text text = source_text_from_string_string(raw, end);
-						fck_dynarr_add(result, token_create_constant(&text, token_constant_char));
+						const source_text text = source_text_from_string_string(raw + 1, end - 1);
+						token_soa_add_from_object(allocator, &result, token_create_constant(&text, token_constant_char));
 					}
 
-					mask &= (~0U << consumed);
+					mask = mask & (~0U << consumed);
 					break;
 				}
 
 				case tokenise_state_none:
 				default: {
-					mask &= (mask - 1);
+					mask = mask & (mask - 1);
 					// Maybe assert cause we definitely missed something
 					break;
 				}
 				}
 
+				// This hint acts kinda like a case, but observant... right? Should it? FUCK
+				// Let's keep it here for now, we can always integrate it better later.
+				// I forgot why I wrote it like this, but fuck it
+				if (hint.include)
+				{
+					const int is_starting = hint.header_name_source == NULL;
+
+					if (hint.header_name_source == NULL)
+					{
+						token            *tokens;
+						const fckc_size_t count = token_soa_split(result, NULL, &tokens);
+
+						for (fckc_size_t index = span; index < count; index++)
+						{
+							token *token = tokens + index;
+							if (token->category == token_category_punctuator_single && token->type == token_punctuator_single_newline)
+							{
+								hint.include = NULL;
+								break;
+							}
+							if (token->category == token_category_punctuator_single && token->type == token_punctuator_single_less)
+							{
+								// We consume the tokens since we just post-process them into a different token!
+								hint.header_name_source = raw + 1;
+								hint.header_name_token  = index;
+								break;
+							}
+
+							// Easy... constant string becomes the header name..
+							if (token->category == token_category_constant && token->type == token_constant_string)
+							{
+								token->category = token_category_preprocessor;
+								token->type     = token_preprocessor_header_name;
+
+								hint.include            = NULL;
+								hint.header_name_source = NULL;
+								hint.header_name_token  = 0;
+								break;
+							}
+						}
+					}
+					else
+					{
+						source_text      *sources;
+						token            *tokens;
+						const fckc_size_t count = token_soa_split(result, &sources, &tokens);
+
+						for (fckc_size_t index = span; index < count; index++)
+						{
+							token *token = tokens + index;
+							if (token->category == token_category_punctuator_single && token->type == token_punctuator_single_newline)
+							{
+								hint.include = NULL;
+								break;
+							}
+							if (token->category == token_category_punctuator_single && token->type == token_punctuator_single_greater)
+							{
+								const fckc_size_t leftover = count - index - 1;
+
+								// [hint.header_name_token; index]	-> Need to get removed
+								// ]index; count[					-> Need to get added again (moved)
+								result->count = hint.header_name_token;
+
+								const source_text  text     = source_text_from_string_string(hint.header_name_source, raw);
+								const token_object pp_token = token_create_preprocessor(&text, token_preprocessor_header_name);
+								token_soa_add_from_object(allocator, &result, pp_token);
+
+								for (index = index + 1; index < count; index++)
+								{
+									token_soa_add(allocator, &result, sources + index, tokens + index);
+								}
+
+								// I keep it clean just for now, just in case
+								// Not all of them need to get zeroed!
+								hint.include            = NULL;
+								hint.header_name_source = NULL;
+								hint.header_name_token  = 0;
+								break;
+							}
+						}
+					}
+				}
+
 				if (carry.any)
 				{
-					checkpoint = raw;
-					break;
+					if (hint.retry)
+					{
+						checkpoint = hint.retry;
+						hint.retry = NULL;
+						continue;
+					}
+					else
+					{
+						checkpoint = raw;
+						break;
+					}
 				}
 			}
 		}
@@ -2188,7 +1599,7 @@ xtoken *generate_tokens_simd_v3(char *source)
 	return result;
 }
 
-fckc_size_t tokens_generate(char *source, xtoken **tokens)
+static struct token_soa *gen_tokensise_buffer(struct kll_allocator *persistent, struct kll_arena *temp, char *source, fckc_size_t len)
 {
 	if (!tokeniser_up_and_running)
 	{
@@ -2196,12 +1607,95 @@ fckc_size_t tokens_generate(char *source, xtoken **tokens)
 		tokeniser_up_and_running = 1;
 	}
 
-	const fckc_size_t len = strlen(source);
+	char             *simd_source;
+	const fckc_size_t simd_len = text_buffer_create((kll_allocator *)temp, len, &simd_source);
+	memcpy(simd_source, source, len);
 
-	*tokens = generate_tokens_simd_v3(source);
-	//*tokens = generate_tokens_simd(source, source + len);
-	// tokens_print(*tokens, fck_dynarr_count(*tokens));
+	// Persistent text!
+	char *spliced_source = tokens_splice_escaped_newlines(persistent, simd_source, simd_len);
 
-	//*tokens = generate_tokens_from_source(source, source + len);
-	return fck_dynarr_count(*tokens);
+	// Peristent tokens!
+	token_soa *soa = tokenise_simd(persistent, spliced_source);
+
+	return soa;
+}
+
+#include "gen_database.h"
+
+gen_database *gen_database_new(struct kll_allocator *allocator)
+{
+	kll_arena *lifetime = kll->arena->create(allocator, 1 << 16);
+	kll_arena *temp     = kll->arena->create(allocator, 1 << 12);
+
+	gen_database *database;
+	database            = (gen_database *)kll_malloc(lifetime, sizeof(*database));
+	database->allocator = allocator;
+	database->lifetime  = lifetime;
+	database->temp      = temp;
+	database->entries   = fck_set_new(gen_entry, allocator, 512);
+	return database;
+}
+
+void gen_database_delete(gen_database *database)
+{
+	if (database->entries)
+	{
+		fck_set_destroy(database->entries);
+	}
+	kll->arena->destroy(database->temp);
+	kll->arena->destroy(database->lifetime);
+}
+
+const gen_entry *gen_tokenise(gen_database *database, const char *name, const char *path)
+{
+	kll_reset(database->temp);
+
+	fck_file file = os->fs->open(path, "rb");
+	fck_assert(os->fs->is_valid(file));
+
+	fckc_i64 size = os->fs->size(file);
+
+	char             *buffer = kll_malloc(database->temp, size + 1);
+	const fckc_size_t result = os->fs->read(file, (void *)(buffer), size);
+	fck_assert(to_i64(result) == size);
+	buffer[size] = '\0';
+
+	// UTF-8 Byte Order Mark (BOM) (EF BB BF)
+	if (result >= 3 && (unsigned char)buffer[0] == 0xEF && (unsigned char)buffer[1] == 0xBB && (unsigned char)buffer[2] == 0xBF)
+	{
+		buffer = buffer + 3;
+		size   = size - 3;
+	}
+
+	token_soa *soa = gen_tokensise_buffer(database->allocator, database->temp, buffer, size);
+	if (soa)
+	{
+		name = kll_format(database->lifetime, "%s", name);
+		path = kll_format(database->lifetime, "%s", path);
+
+		const fckc_u64    hash   = fck_hash(name, strlen(name));
+		const fckc_size_t result = fck_set_find(database->entries, hash);
+		fck_assert(result == 0);
+
+		gen_entry *entry = &fck_set_at(database->entries, hash);
+		entry->hash      = hash;
+		entry->name      = name;
+		entry->path      = path;
+		entry->soa       = soa;
+		return entry;
+		// tokens_print(soa);
+	}
+	return NULL;
+}
+
+const gen_entry *gen_database_get(gen_database *database, const char *name, fckc_size_t len)
+{
+	const fckc_u64    hash   = fck_hash(name, len);
+	const fckc_size_t result = fck_set_find(database->entries, hash);
+	if (result)
+	{
+		const gen_entry *entry = database->entries + result - 1;
+		return entry;
+	}
+	return NULL;
 }

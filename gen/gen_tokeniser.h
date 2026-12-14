@@ -13,85 +13,109 @@ typedef struct source_text
 	} as;
 } source_text;
 
+// TODO: Remove the invalid from the sub types!
+
 typedef enum token_category
 {
-	token_category_invalid = 0,
+	// Yup... These names are long. Dang it
+
+	token_category_invalid = 0LLU,
 	token_category_common,
-	token_category_keyword, // Easy
 	token_category_constant,
 	token_category_preprocessor,
-
-	token_category_punctuator, // Easy
+	token_category_punctuator_single,
+	token_category_punctuator_multi,
+	token_category_keyword_standard,
+	token_category_keyword_extended,
 } token_category;
+
+typedef enum token_any_type
+{
+	token_any_count   = 32,
+	token_any_invalid = token_any_count,
+} token_any_type;
+
+#define token_to_any(value) ((token_any_type)(value))
 
 typedef enum token_common_type
 {
-	token_common_invalid = 0,
 	token_common_identifier,
+
+	token_common_count,
+	token_common_invalid = token_common_count,
 } token_common_type;
 
-typedef enum token_keyword_type
+typedef enum token_keyword_standard_type
 {
-	token_keyword_invalid = 0,
-	token_keyword_auto,
-	token_keyword_break,
-	token_keyword_case,
-	token_keyword_char,
-	token_keyword_const,
-	token_keyword_continue,
-	token_keyword_default,
-	token_keyword_do,
-	token_keyword_double,
-	token_keyword_else,
-	token_keyword_enum,
-	token_keyword_extern,
-	token_keyword_float,
-	token_keyword_for,
-	token_keyword_goto,
-	token_keyword_if,
-	token_keyword_inline,
-	token_keyword_int,
-	token_keyword_long,
-	token_keyword_register,
-	token_keyword_restrict,
-	token_keyword_return,
-	token_keyword_short,
-	token_keyword_signed,
-	token_keyword_sizeof,
-	token_keyword_static,
-	token_keyword_struct,
-	token_keyword_switch,
-	token_keyword_typedef,
-	token_keyword_union,
-	token_keyword_unsigned,
-	token_keyword_void,
-	token_keyword_volatile,
-	token_keyword_while,
-	token_keyword_Alignas,
-	token_keyword_Alignof,
-	token_keyword_Atomic,
-	token_keyword_Bool,
-	token_keyword_Complex,
-	token_keyword_Generic,
-	token_keyword_Imaginary,
-	token_keyword_Noreturn,
-	token_keyword_Thread_local,
-	token_keyword_Static_assert,
-} token_keyword_type;
+	token_keyword_standard_auto,
+	token_keyword_standard_break,
+	token_keyword_standard_case,
+	token_keyword_standard_char,
+	token_keyword_standard_const,
+	token_keyword_standard_continue,
+	token_keyword_standard_default,
+	token_keyword_standard_do,
+	token_keyword_standard_double,
+	token_keyword_standard_else,
+	token_keyword_standard_enum,
+	token_keyword_standard_extern,
+	token_keyword_standard_float,
+	token_keyword_standard_for,
+	token_keyword_standard_goto,
+	token_keyword_standard_if,
+	token_keyword_standard_int,
+	token_keyword_standard_long,
+	token_keyword_standard_register,
+	token_keyword_standard_return,
+	token_keyword_standard_short,
+	token_keyword_standard_signed,
+	token_keyword_standard_sizeof,
+	token_keyword_standard_static,
+	token_keyword_standard_struct,
+	token_keyword_standard_switch,
+	token_keyword_standard_typedef,
+	token_keyword_standard_union,
+	token_keyword_standard_unsigned,
+	token_keyword_standard_void,
+	token_keyword_standard_volatile,
+	token_keyword_standard_while,
+
+	token_keyword_standard_count,
+	token_keyword_standard_invalid = token_keyword_standard_count,
+} token_keyword_standard_type;
+
+typedef enum token_keyword_extended_type
+{
+	token_keyword_extended_inline,
+	token_keyword_extended_restrict,
+	token_keyword_extended_Alignas,
+	token_keyword_extended_Alignof,
+	token_keyword_extended_Atomic,
+	token_keyword_extended_Bool,
+	token_keyword_extended_Complex,
+	token_keyword_extended_Generic,
+	token_keyword_extended_Imaginary,
+	token_keyword_extended_Noreturn,
+	token_keyword_extended_Thread_local,
+	token_keyword_extended_Static_assert,
+
+	token_keyword_extended_count,
+	token_keyword_extended_invalid = token_keyword_extended_count,
+} token_keyword_extended_type;
 
 typedef enum token_constant_type
 {
-	token_constant_invalid = 0,
 	token_constant_string,
 	token_constant_char,
 	token_constant_integer,
 	token_constant_decimal,
+
+	token_constant_count,
+	token_constant_invalid = token_constant_count,
 } token_constant_type;
 
 typedef enum token_preprocessor_type
 {
-	token_preprocessor_invalid = 0,
-
 	token_preprocessor_define,
 	token_preprocessor_elif,
 	token_preprocessor_else,
@@ -114,108 +138,144 @@ typedef enum token_preprocessor_type
 	token_preprocessor_header_name,
 	token_preprocessor_va_args,
 	token_preprocessor_embed,
+
+	token_preprocessor_count,
+	token_preprocessor_invalid = token_preprocessor_count,
+
 } token_preprocessor_type;
 
-typedef enum token_punctuator_type
+typedef enum token_punctuator_single_type
 {
-	token_punctuator_invalid = 0,
-	
 	// Hot section
-	token_punctuator_lbracket,
-	token_punctuator_rbracket,
-	token_punctuator_lparen,
-	token_punctuator_rparen,
-	token_punctuator_lbrace,
-	token_punctuator_rbrace,
+	token_punctuator_single_lbracket,
+	token_punctuator_single_rbracket,
+	token_punctuator_single_lparen,
+	token_punctuator_single_rparen,
+	token_punctuator_single_lbrace,
+	token_punctuator_single_rbrace,
 
-	token_punctuator_question,
-	token_punctuator_semicolon,
-	token_punctuator_colon,
-	token_punctuator_comma,
-	token_punctuator_tilde,
-	token_punctuator_newline,
-	// Hot
+	token_punctuator_single_question,
+	token_punctuator_single_semicolon,
+	token_punctuator_single_colon,
+	token_punctuator_single_comma,
+	token_punctuator_single_tilde,
+	token_punctuator_single_newline,
 
 	// Different kind of hot
-	token_punctuator_dot,
-	token_punctuator_plus,
-	token_punctuator_minus,
-	token_punctuator_percent,
-	token_punctuator_star,
-	token_punctuator_slash,
-	token_punctuator_caret,
-	token_punctuator_ampersand,
-	token_punctuator_pipe,
-	token_punctuator_exclaim,
-	token_punctuator_less,
-	token_punctuator_greater,
-	token_punctuator_equal,
-	token_punctuator_hash,
+	token_punctuator_single_dot,
+	token_punctuator_single_plus,
+	token_punctuator_single_minus,
+	token_punctuator_single_percent,
+	token_punctuator_single_star,
+	token_punctuator_single_slash,
+	token_punctuator_single_caret,
+	token_punctuator_single_ampersand,
+	token_punctuator_single_pipe,
+	token_punctuator_single_exclaim,
+	token_punctuator_single_less,
+	token_punctuator_single_greater,
+	token_punctuator_single_equal,
+	token_punctuator_single_hash,
 
-	token_punctuator_arrow,
+	token_punctuator_single_count,
+	token_punctuator_single_invalid = token_punctuator_single_count,
+} token_punctuator_single_type;
 
-	token_punctuator_minus_minus,
-	token_punctuator_plus_plus,
-
-	token_punctuator_less_less,
-	token_punctuator_greater_greater,
-
-	token_punctuator_less_equal,
-	token_punctuator_greater_equal,
-	token_punctuator_equal_equal,
-	token_punctuator_exclaim_equal,
-	token_punctuator_ampersand_ampersand,
-	token_punctuator_pipe_pipe,
-
-	token_punctuator_ellipsis,
-	token_punctuator_plus_equal,
-	token_punctuator_minus_equal,
-	token_punctuator_star_equal,
-	token_punctuator_slash_equal,
-	token_punctuator_percent_equal,
-	token_punctuator_less_less_equal,
-	token_punctuator_greater_greater_equal,
-	token_punctuator_ampersand_equal,
-	token_punctuator_pipe_equal,
-	token_punctuator_caret_equal,
-
-	token_punctuator_hash_hash,
-
-	token_punctuator_digraph_lbracket,
-	token_punctuator_digraph_rbracket,
-	token_punctuator_digraph_lbrace,
-	token_punctuator_digraph_rbrace,
-	token_punctuator_digraph_hash,
-	token_punctuator_digraph_hash_hash,
-	// Maximum is 64, not enforced...
-} token_punctuator_type;
-
-typedef struct xtoken
+typedef enum token_punctuator_multi_type
 {
-	source_text text;
+	token_punctuator_multi_arrow,
+	token_punctuator_multi_minus_minus,
+	token_punctuator_multi_plus_plus,
 
-	token_category category;
+	token_punctuator_multi_less_less,
+	token_punctuator_multi_greater_greater,
 
-	union {
-		token_common_type       common;
-		token_keyword_type      keyword;
-		token_constant_type     constant;
-		token_punctuator_type   punctuator;
-		token_preprocessor_type preprocessor;
-	} as;
+	token_punctuator_multi_less_equal,
+	token_punctuator_multi_greater_equal,
+	token_punctuator_multi_equal_equal,
+	token_punctuator_multi_exclaim_equal,
+	token_punctuator_multi_ampersand_ampersand,
+	token_punctuator_multi_pipe_pipe,
 
-} xtoken;
+	token_punctuator_multi_ellipsis,
+	token_punctuator_multi_plus_equal,
+	token_punctuator_multi_minus_equal,
+	token_punctuator_multi_star_equal,
+	token_punctuator_multi_slash_equal,
+	token_punctuator_multi_percent_equal,
+	token_punctuator_multi_less_less_equal,
+	token_punctuator_multi_greater_greater_equal,
+	token_punctuator_multi_ampersand_equal,
+	token_punctuator_multi_pipe_equal,
+	token_punctuator_multi_caret_equal,
+
+	token_punctuator_multi_hash_hash,
+
+	token_punctuator_multi_digraph_lbracket,
+	token_punctuator_multi_digraph_rbracket,
+	token_punctuator_multi_digraph_lbrace,
+	token_punctuator_multi_digraph_rbrace,
+	token_punctuator_multi_digraph_hash,
+	token_punctuator_multi_digraph_hash_hash,
+
+	token_punctuator_multi_count,
+	token_punctuator_multi_invalid = token_punctuator_multi_count,
+} token_punctuator_multi_type;
+
+// TODO: Two struct of arrays
+// - source_text[count]
+// - tokens[count]
+// - For that to happen I need to split the punctuators into single and multi
+// - But I also need to split keywords into basic and extended
+
+// This name backhands
+typedef struct token
+{
+	fck_alias(token_category, fckc_u8) category : 3;
+	fck_alias(token_any_type, fckc_u8) type     : 5;
+} token;
+
+#define make_token(cat, t)                                                                                                                 \
+	(token)                                                                                                                                \
+	{                                                                                                                                      \
+		.category = (cat), .type = (t)                                                                                                     \
+	}
 
 struct kll_allocator;
+struct kll_arena;
 
-// Make types out of this 
-char* text_buffer_create(struct kll_allocator* allocator, fckc_size_t len);
+struct token_soa;
 
-fckc_size_t tokens_generate(char *source, xtoken **tokens);
+struct token_soa *token_soa_new(struct kll_allocator *allocator, fckc_size_t capacity);
+void              token_soa_delete(struct kll_allocator *allocator, struct token_soa *soa);
+fckc_size_t       token_soa_count(const struct token_soa *soa);
+fckc_size_t       token_soa_split_const(const struct token_soa *soa, const source_text **text, const token **tokens);
+fckc_size_t       token_soa_split(struct token_soa *soa, source_text **text, token **tokens);
+void              token_soa_add(struct kll_allocator *allocator, struct token_soa **psoa, const source_text *text, const token *tok);
 
-// TODO: Do very distinct steps! :)
-// - Tokenising (1:1 - Straightforward) - >works on tokens
-// - Preprocess -> element
-// - Syntax -> works on nodes
+typedef struct gen_entry
+{
+	fckc_u64          hash;
+	const char       *name;
+	const char       *path;
+	struct token_soa *soa;
+} gen_entry;
+
+struct gen_database;
+
+struct gen_database *gen_database_new(struct kll_allocator *allocator);
+void                 gen_database_delete(struct gen_database *database);
+const gen_entry     *gen_tokenise(struct gen_database *database, const char *name, const char *path);
+const gen_entry     *gen_database_get(struct gen_database *database, const char *name, fckc_size_t len);
+
+static inline const char *source_text_get(const source_text *text)
+{
+	// The things we do to keep up a good if-statement
+	if (text->len <= sizeof(text->as.direct))
+	{
+		return text->as.direct;
+	}
+	return text->as.indirect;
+}
 
 #endif // !GEN_TOKENISER_H_INCLUDED

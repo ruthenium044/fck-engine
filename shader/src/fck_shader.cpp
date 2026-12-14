@@ -25,6 +25,7 @@ static fck_shader_generic fck_shader_create_generic(fckc_u32 lang, fck_shader_de
 	generic.language = lang;
 	generic.desc.type = desc->type;
 
+
 	const fckc_size_t source_len = source_size; // No need for alignment cause first!
 	const fckc_size_t file_len = strlen(desc->file);
 	const fckc_size_t ep_len = strlen(desc->entry_point);

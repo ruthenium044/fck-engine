@@ -32,12 +32,12 @@ typedef struct fck_set_key
 	fckc_u64 hash; // Good enough - TODO: Maybe a string representation
 } fck_set_key;
 
-inline fckc_size_t fck_set_align(fckc_size_t offset, fckc_size_t align)
+static inline fckc_size_t fck_set_align(fckc_size_t offset, fckc_size_t align)
 {
 	return (offset + align - 1) & ~(align - 1);
 }
 
-fck_set_info *fck_set_untyped_inspect(void const *ptr)
+static inline fck_set_info *fck_set_untyped_inspect(void const *ptr)
 {
 	fck_set_info *info;
 	info = fck_set_pointer_offset(fck_set_info, ptr, -sizeof(*info));
@@ -45,7 +45,7 @@ fck_set_info *fck_set_untyped_inspect(void const *ptr)
 	return info;
 }
 
-void *fck_set_untyped_alloc(fck_set_info input)
+static inline void *fck_set_untyped_alloc(fck_set_info input)
 {
 	fck_assert(input.el_size);
 	// fck_assert(info.el_align);
@@ -79,14 +79,14 @@ void *fck_set_untyped_alloc(fck_set_info input)
 	return fck_set_pointer_offset(void, info, data_offset);
 }
 
-void fck_set_untyped_free(void *ptr)
+static inline void fck_set_untyped_free(void *ptr)
 {
 	fck_assert(ptr);
 	fck_set_info *info = fck_set_untyped_inspect(ptr);
 	kll_free(info->allocator, info);
 }
 
-void fck_set_untyped_clear(void *ptr)
+static inline void fck_set_untyped_clear(void *ptr)
 {
 	fck_assert(ptr);
 	fck_set_info     *info       = fck_set_untyped_inspect(ptr);
@@ -96,7 +96,7 @@ void fck_set_untyped_clear(void *ptr)
 	info->stale = 0;
 }
 
-inline void fck_set_untyped_rehash(fck_set_info **info_ref, void **ptr)
+static inline  void fck_set_untyped_rehash(fck_set_info **info_ref, void **ptr)
 {
 	fck_set_info *info = *info_ref;
 	if (info->size + info->stale >= (info->capacity >> 1))
@@ -149,7 +149,7 @@ inline void fck_set_untyped_rehash(fck_set_info **info_ref, void **ptr)
 	}
 }
 
-fckc_size_t fck_set_untyped_weak_add(void **ptr, fckc_u64 hash)
+static inline fckc_size_t fck_set_untyped_weak_add(void **ptr, fckc_u64 hash)
 {
 	fck_assert(ptr);
 	fck_assert(*ptr);
@@ -188,7 +188,7 @@ fckc_size_t fck_set_untyped_weak_add(void **ptr, fckc_u64 hash)
 	}
 }
 
-fckc_size_t fck_set_untyped_strong_add(void **ptr, fckc_u64 hash)
+static inline fckc_size_t fck_set_untyped_strong_add(void **ptr, fckc_u64 hash)
 {
 	fck_assert(ptr);
 	fck_assert(*ptr);
@@ -199,7 +199,7 @@ fckc_size_t fck_set_untyped_strong_add(void **ptr, fckc_u64 hash)
 	return at;
 }
 
-void fck_set_untyped_remove(void *ptr, fckc_u64 hash)
+static inline void fck_set_untyped_remove(void *ptr, fckc_u64 hash)
 {
 	fck_assert(ptr);
 
@@ -221,7 +221,7 @@ void fck_set_untyped_remove(void *ptr, fckc_u64 hash)
 	}
 }
 
-fckc_size_t fck_set_untyped_find(void *ptr, fckc_u64 hash)
+static inline fckc_size_t fck_set_untyped_find(void *ptr, fckc_u64 hash)
 {
 	fck_assert(ptr);
 
@@ -254,13 +254,13 @@ fckc_size_t fck_set_untyped_find(void *ptr, fckc_u64 hash)
 	}
 }
 
-fckc_u64 fck_set_key_resolve(fck_set_key *key)
+static inline fckc_u64 fck_set_key_resolve(fck_set_key *key)
 {
 	fck_assert(key);
 	return key->hash;
 }
 
-int fck_set_untyped_valid_at(void const *ptr, fckc_size_t at)
+static inline int fck_set_untyped_valid_at(void const *ptr, fckc_size_t at)
 {
 	fck_assert(ptr);
 
@@ -272,7 +272,7 @@ int fck_set_untyped_valid_at(void const *ptr, fckc_size_t at)
 	return has_value;
 }
 
-fck_set_key *fck_set_untyped_keys_at(void const *ptr, fckc_size_t at)
+static inline fck_set_key *fck_set_untyped_keys_at(void const *ptr, fckc_size_t at)
 {
 	fck_assert(ptr);
 
@@ -281,13 +281,13 @@ fck_set_key *fck_set_untyped_keys_at(void const *ptr, fckc_size_t at)
 	return info->keys + at;
 }
 
-fckc_size_t fck_set_untyped_begin(void const *ptr)
+static inline fckc_size_t fck_set_untyped_begin(void const *ptr)
 {
 	fck_assert(ptr);
 	return (fckc_size_t)(-1LLU);
 }
 
-int fck_set_untyped_next(void const *ptr, fckc_size_t *index)
+static inline int fck_set_untyped_next(void const *ptr, fckc_size_t *index)
 {
 	fck_assert(ptr);
 

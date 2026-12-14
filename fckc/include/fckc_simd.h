@@ -17,7 +17,7 @@
 
 // ...      [ 0,  0, 0xFF,  0,  0, 0xFF,  0,  0,  ...,  0 ]
 // ... ->   [ 0,  0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,  ..., 0xFF ]
-static inline fckc_i128 simd_prefix_or(fckc_i128 v)
+static inline fckc_i128 fck_simd_prefix_or(fckc_i128 v)
 {
 	v = fck_simd_i128_or(v, fck_simd_i128_bsll(v, 1));
 	v = fck_simd_i128_or(v, fck_simd_i128_bsll(v, 2));
@@ -28,7 +28,7 @@ static inline fckc_i128 simd_prefix_or(fckc_i128 v)
 
 // ...      [ 0,  0, 0xFF,  0,  0, 0xFF,  0,  0,  ...,  0 ]
 // ... ->   [ 0,  0, 0xFF, 0xFF, 0xFF, 0, 0, 0,  ...,  0 ]
-static inline fckc_i128 simd_prefix_xor(fckc_i128 v)
+static inline fckc_i128 fck_simd_prefix_xor(fckc_i128 v)
 {
 	v = fck_simd_i128_xor(v, fck_simd_i128_bsll(v, 1));
 	v = fck_simd_i128_xor(v, fck_simd_i128_bsll(v, 2));
@@ -40,7 +40,7 @@ static inline fckc_i128 simd_prefix_xor(fckc_i128 v)
 // set:     [  0,    0,   0xFF, 0xFF, 0xFF,  0,   0xFF, 0xFF, ...,  0   ]
 // reset:   [ 0xFF, 0xFF,  0,    0,    0,   0xFF,  0,    0,   ..., 0xFF ]
 // ... ->   [  0,    0,   0xFF,  0,   0xFF,  0,   0xFF,  0,   ...,  0   ]
-static inline fckc_i128 simd_prefix_xor_reset(fckc_i128 set, fckc_i128 reset)
+static inline fckc_i128 fck_simd_prefix_xor_reset(fckc_i128 set, fckc_i128 reset)
 {
 	fckc_i128 result = set;
 	fckc_i128 value  = fck_simd_i128_not(reset);
@@ -59,7 +59,7 @@ static inline fckc_i128 simd_prefix_xor_reset(fckc_i128 set, fckc_i128 reset)
 // set:     [ 0,  0, 0xFF,  0,    0,    0,    0,  0,  ...,  0 ]
 // reset:   [ 0,  0,  0,    0,    0,   0xFF,  0,  0,  ...,  0 ]
 // ... ->   [ 0,  0, 0xFF, 0xFF, 0xFF,  0,    0,  0,  ...,  0 ]
-static inline fckc_i128 simd_prefix_or_reset(fckc_i128 set, fckc_i128 reset)
+static inline fckc_i128 fck_simd_prefix_or_reset(fckc_i128 set, fckc_i128 reset)
 {
 	fckc_i128 result = set;
 	fckc_i128 value  = fck_simd_i128_not(reset);

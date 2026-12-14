@@ -1,6 +1,5 @@
 Checks: >
     performance-*,
-    misc-*,
     android-cloexec-*,
     readability-duplicate-include,
     readability-misleading-indentation,

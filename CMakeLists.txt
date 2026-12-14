@@ -30,6 +30,7 @@ if(APPLE)
     add_link_options(-fsanitize=address)
 endif()
 
+
 add_library(${PROJECT_NAME} INTERFACE)
 target_sources(${PROJECT_NAME} PRIVATE ".vs/launch.vs.json")
 

@@ -9,17 +9,17 @@
 // lso -> least significant ones
 // mso -> most significant ones
 
-inline int fck_lszcnt_u32(fckc_u32);
-inline int fck_mszcnt_u32(fckc_u32);
-inline int fck_lsocnt_u32(fckc_u32);
-inline int fck_msocnt_u32(fckc_u32);
-inline int fck_popcnt_u32(fckc_u32);
+static inline int fck_lszcnt_u32(fckc_u32);
+static inline int fck_mszcnt_u32(fckc_u32);
+static inline int fck_lsocnt_u32(fckc_u32);
+static inline int fck_msocnt_u32(fckc_u32);
+static inline int fck_popcnt_u32(fckc_u32);
 
-inline int fck_lszcnt_u64(fckc_u64);
-inline int fck_mszcnt_u64(fckc_u64);
-inline int fck_lsocnt_u64(fckc_u64);
-inline int fck_msocnt_u64(fckc_u64);
-inline int fck_popcnt_u64(fckc_u64);
+static inline int fck_lszcnt_u64(fckc_u64);
+static inline int fck_mszcnt_u64(fckc_u64);
+static inline int fck_lsocnt_u64(fckc_u64);
+static inline int fck_msocnt_u64(fckc_u64);
+static inline int fck_popcnt_u64(fckc_u64);
 
 #if defined(_MSC_VER) && !defined(__clang__)
 #include <intrin.h>
@@ -29,7 +29,7 @@ inline int fck_popcnt_u64(fckc_u64);
 #endif
 #endif
 
-inline int fck_lszcnt_u32(fckc_u32 x)
+static inline int fck_lszcnt_u32(fckc_u32 x)
 {
 	if (x == 0)
 	{
@@ -71,7 +71,7 @@ inline int fck_lszcnt_u32(fckc_u32 x)
 #endif
 }
 
-inline int fck_mszcnt_u32(fckc_u32 x)
+static inline int fck_mszcnt_u32(fckc_u32 x)
 {
 	if (x == 0)
 	{
@@ -113,17 +113,17 @@ inline int fck_mszcnt_u32(fckc_u32 x)
 #endif
 }
 
-inline int fck_lsocnt_u32(fckc_u32 x)
+static inline int fck_lsocnt_u32(fckc_u32 x)
 {
 	return fck_lszcnt_u32(~x);
 }
 
-inline int fck_msocnt_u32(fckc_u32 x)
+static inline int fck_msocnt_u32(fckc_u32 x)
 {
 	return fck_mszcnt_u32(~x);
 }
 
-inline int fck_popcnt_u32(fckc_u32 x)
+static inline int fck_popcnt_u32(fckc_u32 x)
 {
 #if defined(__clang__) || defined(__GNUC__)
 	return __builtin_popcount(x);
@@ -139,7 +139,7 @@ inline int fck_popcnt_u32(fckc_u32 x)
 #endif
 }
 
-inline int fck_lszcnt_u64(fckc_u64 x)
+static inline int fck_lszcnt_u64(fckc_u64 x)
 {
 	if (x == 0)
 	{
@@ -199,7 +199,7 @@ inline int fck_lszcnt_u64(fckc_u64 x)
 #endif
 }
 
-inline int fck_mszcnt_u64(fckc_u64 x)
+static inline int fck_mszcnt_u64(fckc_u64 x)
 {
 	if (x == 0)
 	{
@@ -259,12 +259,12 @@ inline int fck_mszcnt_u64(fckc_u64 x)
 #endif
 }
 
-inline int fck_lsocnt_u64(fckc_u64 x)
+static inline int fck_lsocnt_u64(fckc_u64 x)
 {
 	return fck_lszcnt_u64(~x);
 }
 
-inline int fck_msocnt_u64(fckc_u64 x)
+static inline int fck_msocnt_u64(fckc_u64 x)
 {
 	return fck_mszcnt_u64(~x);
 }

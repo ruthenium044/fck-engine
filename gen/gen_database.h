@@ -15,4 +15,5 @@ typedef struct gen_database
 	/* set */ struct gen_entry *entries;
 } gen_database;
 
+
 #endif // !GEN_DATABASE_H_INLUCDED

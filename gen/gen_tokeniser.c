@@ -21,6 +21,18 @@
 
 #include <fck_os.h>
 
+/*	TODO:
+ *	character-constant:
+ *	’ c-char-sequence ’
+ *	L’ c-char-sequence ’
+ *	u’ c-char-sequence ’
+ *	U’ c-char-sequence ’
+ * encoding-prefix:
+*	u8
+*	u
+*	U
+*	L
+ * */
 // TODO: Alternative tokens
 // We can inject and, and_eq, bitand, bitor, and so on as keywords
 // Digraphs... well... fuck, but it is just five additions
@@ -74,22 +86,17 @@ static int fck_isdigit(char c)
 	case '6':
 	case '7':
 	case '8':
-	case '9':
-		return chartype_digit;
+	case '9': return chartype_digit;
 	}
 	return chartype_none;
 }
 
 // Renaming these function macro defines would be golden
 #define source_text_state_transition_to(condition, state, target)                                                                          \
-	case (condition):                                                                                                                      \
-		(state) = (target);                                                                                                                \
-		break
+	case (condition): (state) = (target); break
 
 #define source_text_state_any_to(state, target)                                                                                            \
-	default:                                                                                                                               \
-		(state) = (target);                                                                                                                \
-		break
+	default: (state) = (target); break
 
 #define conditional_switch for (int fckc_concat(i, __LINE__) = 1; fckc_concat(i, __LINE__) != 0; fckc_concat(i, __LINE__) = 0)
 
@@ -103,13 +110,10 @@ static int fck_isdigit(char c)
 #define token_symbol_hash(c) (((c) ^ ((c) >> 3)) & 31)
 
 #define token_hashed_symbol_case_break(num, holder, type)                                                                                  \
-	case (token_symbol_hash(num)):                                                                                                         \
-		(holder) = (type);                                                                                                                 \
-		break
+	case (token_symbol_hash(num)): (holder) = (type); break
 
 #define token_hashed_symbol_case(num, holder, type)                                                                                        \
-	case (token_symbol_hash(num)):                                                                                                         \
-		(holder) = (type);
+	case (token_symbol_hash(num)): (holder) = (type);
 
 #define token_symbol_assign_if(condition, result, target)                                                                                  \
 	if ((condition))                                                                                                                       \
@@ -257,7 +261,7 @@ static void token_soa_add_from_object(struct kll_allocator *allocator, token_soa
 	token_soa_add(allocator, psoa, &tok.text, &compressed);
 }
 
-static inline source_text source_text_from_string_length(const char *text, fckc_size_t len)
+source_text source_text_from_string_length(const char *text, fckc_size_t len)
 {
 	source_text result = {0};
 
@@ -498,8 +502,7 @@ void symbol_to_token(char *cursor, fckc_size_t *out_len, token_category *out_cat
 
 		switch (compound)
 		{
-		default:
-			break;
+		default                             : break;
 		case token_punctuator_multi_ellipsis: {
 			token_symbol_assign_if(current[2] == '.', type, token_punctuator_multi_ellipsis);
 			*out_len      = 1;
@@ -619,8 +622,7 @@ static char *preprocessor_directive(char *begin, char *end, token_object *out_to
 			type = token_preprocessor_elifndef;
 		}
 		break;
-	default:
-		return NULL;
+	default: return NULL;
 	}
 	if (type == token_preprocessor_invalid)
 	{
@@ -1484,7 +1486,7 @@ token_soa *tokenise_simd(struct kll_allocator *allocator, char *source)
 				}
 
 				case tokenise_state_none:
-				default: {
+				default                 : {
 					mask = mask & (mask - 1);
 					// Maybe assert cause we definitely missed something
 					break;
@@ -1616,6 +1618,13 @@ static struct token_soa *gen_tokensise_buffer(struct kll_allocator *persistent, 
 
 	// Peristent tokens!
 	token_soa *soa = tokenise_simd(persistent, spliced_source);
+
+	// const source_text raw = {0};
+	// const token       tok = {0};
+	// for (fckc_size_t index = 0; index < sizeof(fckc_i128); index++)
+	//{
+	//	token_soa_add(persistent, &soa, &raw, &tok);
+	// }
 
 	return soa;
 }

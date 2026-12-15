@@ -6,9 +6,9 @@
 // TODO: Get rid of SAD_, that is SUPER old
 #if defined(_MSC_VER) && (_MSC_VER >= 1900) && !defined(__clang__)
 #include <intrin.h>
-#define SAD_MSVC_AVAILABLE 1
+#define fck_msvc_available 1
 #elif defined(__clang__) || defined(__GNUC__)
-#define SAD_GNUC_AVAILABLE 1
+#define fck_gnu_available 1
 #endif
 
 #include "fckc_inttypes.h"
@@ -65,83 +65,83 @@ static void *fckc_pointer_store(void *volatile *ptr, void *value);
 
 fckc_u32 fckc_u32_cas(fckc_atomic_u32 volatile *atomic, fckc_u32 old_value, fckc_u32 new_value)
 {
-#if defined(SAD_MSVC_AVAILABLE)
+#if defined(fck_msvc_available)
 	return (fckc_u32)_InterlockedCompareExchange((long *)&atomic->value, new_value, old_value);
-#elif defined(SAD_GNUC_AVAILABLE)
+#elif defined(fck_gnu_available)
 	return (fckc_u32)__sync_val_compare_and_swap(&atomic->value, old_value, new_value);
 #endif
 }
 fckc_u32 fckc_u32_load(fckc_atomic_u32 volatile *atomic)
 {
-#if defined(SAD_MSVC_AVAILABLE)
+#if defined(fck_msvc_available)
 	return (fckc_u32)_InterlockedOr((long *)&atomic->value, (long)0);
-#elif defined(SAD_GNUC_AVAILABLE)
+#elif defined(fck_gnu_available)
 	return (fckc_u32)__sync_fetch_and_or(&atomic->value, 0);
 #endif
 }
 fckc_u32 fckc_u32_store(fckc_atomic_u32 volatile *atomic, fckc_u32 value)
 {
-#if defined(SAD_MSVC_AVAILABLE)
+#if defined(fck_msvc_available)
 	return (fckc_u32)_InterlockedExchange((long *)&atomic->value, (long)value);
-#elif defined(SAD_GNUC_AVAILABLE)
+#elif defined(fck_gnu_available)
 	return (fckc_u32)__sync_lock_test_and_set(&atomic->value, value);
 #endif
 }
 fckc_u32 fckc_u32_load_and_add(fckc_atomic_u32 volatile *atomic, fckc_u32 value)
 {
-#if defined(SAD_MSVC_AVAILABLE)
+#if defined(fck_msvc_available)
 	return (fckc_u32)_InterlockedExchangeAdd((long *)&atomic->value, (long)value);
-#elif defined(SAD_GNUC_AVAILABLE)
+#elif defined(fck_gnu_available)
 	return (fckc_u32)__sync_fetch_and_add(&atomic->value, value);
 #endif
 }
 fckc_u32 fckc_u32_add_and_load(fckc_atomic_u32 volatile *atomic, fckc_u32 value)
 {
-#if defined(SAD_MSVC_AVAILABLE)
+#if defined(fck_msvc_available)
 	return (fckc_u32)_InterlockedExchangeAdd((long *)&atomic->value, (long)value) + value;
-#elif defined(SAD_GNUC_AVAILABLE)
+#elif defined(fck_gnu_available)
 	return (fckc_u32)__sync_add_and_fetch(&atomic->value, value);
 #endif
 }
 fckc_u32 fckc_u32_load_and_sub(fckc_atomic_u32 volatile *atomic, fckc_u32 value)
 {
-#if defined(SAD_MSVC_AVAILABLE)
+#if defined(fck_msvc_available)
 	return (fckc_u32)_InterlockedExchangeAdd((long *)&atomic->value, -(long)value);
-#elif defined(SAD_GNUC_AVAILABLE)
+#elif defined(fck_gnu_available)
 	return (fckc_u32)__sync_fetch_and_sub(&atomic->value, value);
 #endif
 }
 fckc_u32 fckc_u32_sub_and_load(fckc_atomic_u32 volatile *atomic, fckc_u32 value)
 {
-#if defined(SAD_MSVC_AVAILABLE)
+#if defined(fck_msvc_available)
 	return (fckc_u32)_InterlockedExchangeAdd((long *)&atomic->value, -(long)value) - value;
-#elif defined(SAD_GNUC_AVAILABLE)
+#elif defined(fck_gnu_available)
 	return (fckc_u32)__sync_sub_and_fetch(&atomic->value, value);
 #endif
 }
 
 void *fckc_pointer_cas(void *volatile *ptr, void *old_value, void *new_value)
 {
-#if defined(SAD_MSVC_AVAILABLE)
+#if defined(fck_msvc_available)
 	return (void *)_InterlockedCompareExchangePointer(ptr, new_value, old_value);
-#elif defined(SAD_GNUC_AVAILABLE)
+#elif defined(fck_gnu_available)
 	return (void *)__sync_val_compare_and_swap(ptr, old_value, new_value);
 #endif
 }
 
 void *fckc_pointer_load(void *volatile *ptr)
 {
-#if defined(SAD_MSVC_AVAILABLE)
+#if defined(fck_msvc_available)
 	return (void *)_InterlockedCompareExchangePointer(ptr, NULL, NULL);
-#elif defined(SAD_GNUC_AVAILABLE)
+#elif defined(fck_gnu_available)
 	return (void *)__sync_val_compare_and_swap(ptr, NULL, NULL);
 #endif
 }
 void *fckc_pointer_store(void *volatile *ptr, void *value)
 {
-#if defined(SAD_MSVC_AVAILABLE)
+#if defined(fck_msvc_available)
 	return (void *)_InterlockedExchangePointer(ptr, value);
-#elif defined(SAD_GNUC_AVAILABLE)
+#elif defined(fck_gnu_available)
 	return (void *)__sync_lock_test_and_set(ptr, value);
 #endif
 }

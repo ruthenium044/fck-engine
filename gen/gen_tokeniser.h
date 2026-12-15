@@ -228,12 +228,27 @@ typedef enum token_punctuator_multi_type
 // - For that to happen I need to split the punctuators into single and multi
 // - But I also need to split keywords into basic and extended
 
-// This name backhands
+// This name backhands - I think we want to have .raw to see full 8 bits, but also category and type...
+
+enum
+{
+	token_category_bitcnt  = 3,
+	token_type_bitcnt      = 5,
+	token_category_bitmask = (1 << token_category_bitcnt) - 1,
+	token_type_bitmask     = (1 << token_type_bitcnt) - 1,
+};
+
 typedef struct token
 {
-	fck_alias(token_category, fckc_u8) category : 3;
-	fck_alias(token_any_type, fckc_u8) type     : 5;
+	fck_alias(token_category, fckc_u8) category : token_category_bitcnt;
+	fck_alias(token_any_type, fckc_u8) type : token_type_bitcnt;
 } token;
+
+
+#define token_of(tok, c) ((tok).category == (c))
+
+#define token_is(tok, c, t)     (token_of(tok, c) && (tok).type == (t))
+#define token_is_not(tok, c, t) !(token_is(tok, c, t))
 
 #define make_token(cat, t)                                                                                                                 \
 	(token)                                                                                                                                \
@@ -267,6 +282,10 @@ struct gen_database *gen_database_new(struct kll_allocator *allocator);
 void                 gen_database_delete(struct gen_database *database);
 const gen_entry     *gen_tokenise(struct gen_database *database, const char *name, const char *path);
 const gen_entry     *gen_database_get(struct gen_database *database, const char *name, fckc_size_t len);
+
+source_text source_text_from_string_length(const char *text, fckc_size_t len);
+
+#define source_text_from_literal(txt) source_text_from_string_length((txt), sizeof("" txt "") - 1);
 
 static inline const char *source_text_get(const source_text *text)
 {

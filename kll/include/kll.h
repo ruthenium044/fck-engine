@@ -25,6 +25,7 @@ typedef struct kll_allocator
 	// User data follows!
 } kll_allocator;
 
+#define kll_as_allocator(allocator) ((struct kll_allocator*)(allocator))
 struct kll_arena;
 
 typedef struct kll_arena
@@ -48,6 +49,7 @@ typedef struct kll_api
 
 	kll_allocator *system;
 } kll_api;
+
 
 FCK_KLL_API extern struct kll_api* kll;
 

@@ -2379,7 +2379,7 @@ int main(int argc, char **argv)
 	//	fck_set_add(headers, fck_hash(name, strlen(name)), target);
 	// }
 	setup_user(arena, path, &headers, &compilations);
-	// setup_system(arena, system, &headers);
+	//setup_system(arena, system, &headers);
 
 	struct gen_database *gendb = gen_database_new(kll->system);
 
@@ -2389,6 +2389,7 @@ int main(int argc, char **argv)
 		header *value = headers + it;
 		gen_tokenise(gendb, value->name, value->path);
 	}
+	//return 0;
 
 	const fckc_size_t count = fck_dynarr_count(compilations);
 	for (fckc_size_t index = 0; index < count; index++)

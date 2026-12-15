@@ -239,7 +239,7 @@ static inline gen_pp_op gen_pp_op_parse_from_char_literal(const source_text *raw
 	return result;
 }
 
-static inline gen_pp_op gen_pp_op_parsing_error(const source_text *raw)
+static inline gen_pp_op gen_pp_op_create_parsing_error(const source_text *raw)
 {
 	const gen_pp_op result = {
 		.raw  = *raw,
@@ -807,12 +807,12 @@ static inline gen_pp_op gen_pp_constant_evaluate_unary(gen_pp_op op, token_punct
 {
 	if (op.type != gen_pp_op_constant)
 	{
-		return gen_pp_op_parsing_error(&op.raw);
+		return gen_pp_op_create_parsing_error(&op.raw);
 	}
 
 	switch (type)
 	{
-	default: return gen_pp_op_parsing_error(&op.raw);
+	default: return gen_pp_op_create_parsing_error(&op.raw);
 	case token_punctuator_single_minus:
 		if (op.is_unsigned)
 		{
@@ -859,14 +859,14 @@ static inline gen_pp_op gen_pp_constant_prefix(gen_parser *parser, gen_parse_vie
 		{
 			return gen_pp_op_parse_from_char_literal(it.source);
 		}
-		return gen_pp_op_parsing_error(it.source);
+		return gen_pp_op_create_parsing_error(it.source);
 	}
 
 	if (token_of(*it.token, token_category_punctuator_single))
 	{
 		switch (it.token->type)
 		{
-		default: return gen_pp_op_parsing_error(it.source);
+		default: return gen_pp_op_create_parsing_error(it.source);
 		case token_punctuator_single_plus:
 			// Adds a '+' at the front of a number and feels big. It does not do anything besides being absolutely useless
 			// We can treat it as nothing in unary land
@@ -879,7 +879,7 @@ static inline gen_pp_op gen_pp_constant_prefix(gen_parser *parser, gen_parse_vie
 		case token_punctuator_single_lparen: /*TODO */ break;
 		}
 	}
-	return gen_pp_op_parsing_error(it.source);
+	return gen_pp_op_create_parsing_error(it.source);
 }
 
 void gen_pp_constant_evaluate(gen_parser *parser, gen_parse_view it)

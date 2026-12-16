@@ -1197,14 +1197,18 @@ static gen_pp_op gen_pp_constant_evaluate_ternary(const gen_pp *pp, gen_parse_vi
 
 static gen_parse_view gen_pp_constant_evaluate(const gen_pp *pp, gen_parse_view it, gen_pp_op *op, int prec, gen_eval_mode mode)
 {
+	// Prefix
 	gen_pp_op left;
 	it = gen_pp_constant_prefix(pp, it, &left, mode);
 
+	/*	If we abstract the bottom away, and allow a LEFT HAND prefix to come in
+	*	we will be able to nicely re-use evaluate for corss-parse-view flow */
 	while (gen_view_count(&it))
 	{
 		const source_text *raw = it.source;
 		const token       *tok = it.token;
 
+		// Operation - Midfix hehehehe
 		gen_pp_op current         = gen_pp_op_create_op(raw, tok);
 		const int next_precedence = gen_pp_op_precedence(current.type);
 		if (next_precedence < prec)
@@ -1220,6 +1224,7 @@ static gen_parse_view gen_pp_constant_evaluate(const gen_pp *pp, gen_parse_view 
 		case gen_pp_op_logical_and: left = gen_pp_constant_evaluate_logical_and(pp, &it, left, mode); break;
 		case gen_pp_op_ternary    : left = gen_pp_constant_evaluate_ternary(pp, &it, left, mode); break;
 		default                   : {
+			// Postfix
 			gen_pp_op right;
 			it = gen_pp_constant_evaluate(pp, it, &right, next_precedence + 1, mode);
 			if (mode)

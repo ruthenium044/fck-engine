@@ -244,7 +244,6 @@ typedef struct token
 	fck_alias(token_any_type, fckc_u8) type : token_type_bitcnt;
 } token;
 
-
 #define token_of(tok, c) ((tok).category == (c))
 
 #define token_is(tok, c, t)     (token_of(tok, c) && (tok).type == (t))
@@ -283,6 +282,7 @@ void                 gen_database_delete(struct gen_database *database);
 const gen_entry     *gen_tokenise(struct gen_database *database, const char *name, const char *path);
 const gen_entry     *gen_database_get(struct gen_database *database, const char *name, fckc_size_t len);
 
+int         source_text_equals(const source_text *lhs, const source_text *rhs);
 source_text source_text_from_string_length(const char *text, fckc_size_t len);
 
 #define source_text_from_literal(txt) source_text_from_string_length((txt), sizeof("" txt "") - 1);

@@ -28,10 +28,10 @@
  *	u’ c-char-sequence ’
  *	U’ c-char-sequence ’
  * encoding-prefix:
-*	u8
-*	u
-*	U
-*	L
+ *	u8
+ *	u
+ *	U
+ *	L
  * */
 // TODO: Alternative tokens
 // We can inject and, and_eq, bitand, bitor, and so on as keywords
@@ -259,6 +259,15 @@ static void token_soa_add_from_object(struct kll_allocator *allocator, token_soa
 {
 	token compressed = {.category = tok.category, .type = tok.type};
 	token_soa_add(allocator, psoa, &tok.text, &compressed);
+}
+
+int source_text_equals(const source_text *lhs, const source_text *rhs)
+{
+	if (lhs->len != rhs->len)
+	{
+		return 0;
+	}
+	return memcmp(source_text_get(lhs), source_text_get(rhs), lhs->len) == 0;
 }
 
 source_text source_text_from_string_length(const char *text, fckc_size_t len)

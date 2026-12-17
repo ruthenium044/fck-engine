@@ -132,8 +132,6 @@ typedef enum token_preprocessor_type
 	token_preprocessor_elifdef,
 	token_preprocessor_elifndef,
 
-	token_preprocessor_hash,
-	token_preprocessor_hash_hash,
 	token_preprocessor_defined,
 	token_preprocessor_header_name,
 	token_preprocessor_va_args,
@@ -175,8 +173,9 @@ typedef enum token_punctuator_single_type
 	token_punctuator_single_less,
 	token_punctuator_single_greater,
 	token_punctuator_single_equal,
+	// TODO: Maybe move to pp
 	token_punctuator_single_hash,
-
+	
 	token_punctuator_single_count,
 	token_punctuator_single_invalid = token_punctuator_single_count,
 } token_punctuator_single_type;
@@ -209,14 +208,15 @@ typedef enum token_punctuator_multi_type
 	token_punctuator_multi_pipe_equal,
 	token_punctuator_multi_caret_equal,
 
+	// TODO: Maybe move to pp
 	token_punctuator_multi_hash_hash,
 
-	token_punctuator_multi_digraph_lbracket,
-	token_punctuator_multi_digraph_rbracket,
-	token_punctuator_multi_digraph_lbrace,
-	token_punctuator_multi_digraph_rbrace,
-	token_punctuator_multi_digraph_hash,
-	token_punctuator_multi_digraph_hash_hash,
+	//token_punctuator_multi_digraph_lbracket,
+	//token_punctuator_multi_digraph_rbracket,
+	//token_punctuator_multi_digraph_lbrace,
+	//token_punctuator_multi_digraph_rbrace,
+	//token_punctuator_multi_digraph_hash,
+	//token_punctuator_multi_digraph_hash_hash,
 
 	token_punctuator_multi_count,
 	token_punctuator_multi_invalid = token_punctuator_multi_count,

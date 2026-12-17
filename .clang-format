@@ -36,7 +36,7 @@ AlignConsecutiveMacros:
   AlignFunctionDeclarations: true
 AlignConsecutiveShortCaseStatements:
   Enabled: true
-  AcrossEmptyLines: false
+  AcrossEmptyLines: true
   AcrossComments: true
   AlignCaseColons: true
   AlignCaseArrows: true

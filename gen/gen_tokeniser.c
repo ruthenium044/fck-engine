@@ -41,6 +41,14 @@
 
 // TODO: Rename bunch of shit in here...
 
+fck_static_assert(to_size_t(token_common_count) <= to_size_t(token_any_count), "Oh no.");
+fck_static_assert(to_size_t(token_constant_count) <= to_size_t(token_any_count), "Ouch.");
+fck_static_assert(to_size_t(token_preprocessor_count) <= to_size_t(token_any_count), "Ehhh...");
+fck_static_assert(to_size_t(token_keyword_standard_count) <= to_size_t(token_any_count), "Yikes...");
+fck_static_assert(to_size_t(token_keyword_extended_count) <= to_size_t(token_any_count), "Ouchie");
+fck_static_assert(to_size_t(token_punctuator_single_count) <= to_size_t(token_any_count), "Whoops.");
+fck_static_assert(to_size_t(token_punctuator_multi_count) <= to_size_t(token_any_count), "Bummer.");
+
 typedef enum chartype
 {
 	// TECHNICALLY only alpha, digit and alnum need to be strict flags...
@@ -221,19 +229,15 @@ fckc_size_t token_soa_split(token_soa *soa, source_text **text, token **tokens)
 	return soa->count;
 }
 
-void token_soa_add(struct kll_allocator *allocator, token_soa **psoa, const source_text *text, const token *tok)
+static inline token_soa *token_soa_resize(struct kll_allocator *allocator, token_soa *soa, fckc_size_t extra)
 {
-	fck_assert(psoa && *psoa && "I am not handling that");
-
-	token_soa *soa = *psoa;
-
-	if (soa->count >= soa->capacity)
+	if (soa->count + extra >= soa->capacity)
 	{
 		source_text      *src_text;
 		token            *src_tokens;
 		const fckc_size_t count = token_soa_split(soa, &src_text, &src_tokens);
 
-		const fckc_size_t capacity = count * 2;
+		const fckc_size_t capacity = (count + extra) * 2;
 		token_soa        *other    = token_soa_new(allocator, capacity);
 
 		source_text      *dst_text;
@@ -246,13 +250,40 @@ void token_soa_add(struct kll_allocator *allocator, token_soa **psoa, const sour
 		memcpy(dst_tokens, src_tokens, sizeof(*dst_tokens) * count);
 
 		token_soa_delete(allocator, soa);
-		soa = *psoa = other;
+		return other;
 	}
+	return soa;
+}
+
+void token_soa_add(struct kll_allocator *allocator, token_soa **psoa, const source_text *text, const token *tok)
+{
+	fck_assert(psoa && *psoa && "I am not handling that");
+
+	*psoa = token_soa_resize(allocator, *psoa, 0);
+
+	token_soa *soa = *psoa;
 
 	soa->access.text[soa->count]  = *text;
 	soa->access.token[soa->count] = *tok;
 
 	soa->count = soa->count + 1;
+}
+
+void token_soa_add_range(struct kll_allocator *a, struct token_soa **psoa, const source_text *s, const token *t, fckc_size_t c)
+{
+	fck_assert(psoa && *psoa && "I am not handling that");
+
+	// I made it zero based cause I am dumb, so I do - 1 :)
+	*psoa = token_soa_resize(a, *psoa, c - 1);
+
+	token_soa *soa = *psoa;
+
+	source_text      *text;
+	token            *tokens;
+	const fckc_size_t count = token_soa_split(soa, &text, &tokens);
+	memcpy(text + count, s, c * sizeof(*s));
+	memcpy(tokens + count, t, c * sizeof(*t));
+	soa->count = soa->count + c;
 }
 
 static void token_soa_add_from_object(struct kll_allocator *allocator, token_soa **psoa, token_object tok)
@@ -325,30 +356,6 @@ static token_object token_create_any(const source_text *text, token_category cat
 	return result;
 }
 
-static token_object token_create_keyword_standard(const source_text *text, token_keyword_standard_type type)
-{
-	fck_assert(type < token_keyword_standard_count);
-
-	const token_object result = {
-		.category = token_category_keyword_standard,
-		.type     = type,
-		.text     = *text,
-	};
-	return result;
-}
-
-static token_object token_create_keyword_extended(const source_text *text, token_keyword_extended_type type)
-{
-	fck_assert(type < token_keyword_extended_count);
-
-	const token_object result = {
-		.category = token_category_keyword_extended,
-		.type     = type,
-		.text     = *text,
-	};
-	return result;
-}
-
 static token_object token_create_constant(const source_text *text, token_constant_type type)
 {
 	fck_assert(type < token_constant_count);
@@ -373,30 +380,6 @@ static token_object token_create_preprocessor(const source_text *text, token_pre
 	return result;
 }
 
-static token_object token_create_punctuator_single(const source_text *text, token_punctuator_single_type type)
-{
-	fck_assert(type < token_punctuator_single_count);
-
-	const token_object result = {
-		.category = token_category_punctuator_single,
-		.type     = type,
-		.text     = *text,
-	};
-	return result;
-}
-
-static token_object token_create_punctuator_multi(const source_text *text, token_punctuator_multi_type type)
-{
-	fck_assert(type < token_punctuator_multi_count);
-
-	const token_object result = {
-		.category = token_category_punctuator_multi,
-		.type     = type,
-		.text     = *text,
-	};
-	return result;
-}
-
 void symbol_to_token(char *cursor, fckc_size_t *out_len, token_category *out_category, token_any_type *out_type)
 {
 	// TODO: THIS FUNCTION CANNOT FAIL! The hash table is wayyyy to short for that
@@ -406,8 +389,6 @@ void symbol_to_token(char *cursor, fckc_size_t *out_len, token_category *out_cat
 	// TODO: Range check, but we can also just add a little buffer at the end of source for some convenience :)
 	// stand-alone only symbols
 	char *current = cursor;
-
-	token_category category = token_category_invalid;
 
 	token_punctuator_multi_type compound = token_punctuator_multi_invalid;
 
@@ -535,8 +516,9 @@ void symbol_to_token(char *cursor, fckc_size_t *out_len, token_category *out_cat
 			return;
 		}
 
-		*out_len  = 3;
-		*out_type = token_to_any(type);
+		*out_len      = 3;
+		*out_category = token_category_punctuator_multi;
+		*out_type     = token_to_any(type);
 	}
 }
 
@@ -761,7 +743,7 @@ fckc_size_t text_buffer_create(struct kll_allocator *allocator, fckc_size_t len,
 {
 	// For the sake of vectorisation
 	const fckc_size_t padding   = 64;
-	const fckc_size_t preferred = fckc_align(len + padding + 1, 16);
+	const fckc_size_t preferred = len + padding;
 
 	char *buffer = (char *)kll_malloc(kll->system, preferred);
 	memset(buffer + len, 0, to_size_t(preferred - len));
@@ -782,6 +764,7 @@ char *tokens_splice_escaped_newlines(kll_allocator *persistent, char *source, fc
 	char       *result  = (char *)kll_malloc(persistent, len + 1);
 	fckc_size_t written = 0;
 
+	const fckc_i128 nulls           = fck_simd_i128_zero();
 	const fckc_i128 newline         = fck_simd_i128_set1_i8('\n');
 	const fckc_i128 carriage_return = fck_simd_i128_set1_i8('\r');
 	const fckc_i128 backslash       = fck_simd_i128_set1_i8('\\');
@@ -804,6 +787,7 @@ char *tokens_splice_escaped_newlines(kll_allocator *persistent, char *source, fc
 			fck_simd_i128_loadu(cursor + 2),
 		};
 
+		const fckc_i128 eof                     = fck_simd_i128_cmpeq_i8(original[0], nulls);
 		const fckc_i128 backslashes             = fck_simd_i128_cmpeq_i8(original[0], backslash);
 		const fckc_i128 next_is_carriage_return = fck_simd_i128_cmpeq_i8(original[1], carriage_return);
 		const fckc_i128 next_is_newline         = fck_simd_i128_cmpeq_i8(original[1], newline);
@@ -825,7 +809,9 @@ char *tokens_splice_escaped_newlines(kll_allocator *persistent, char *source, fc
 
 		masks[batches_count++] = fck_simd_i128_movemask_i8(spliced_mask) & 0xFFFF;
 
-		if (batches_count == fck_arraysize(masks) || cursor + 16 >= end)
+		const int done = fck_simd_i128_movemask_i8(eof);
+
+		if (batches_count == fck_arraysize(masks) || done)
 		{
 			for (fckc_size_t b = 0; b < batches_count; b++)
 			{
@@ -850,6 +836,10 @@ char *tokens_splice_escaped_newlines(kll_allocator *persistent, char *source, fc
 			batches_count = 0;
 			batch_start   = cursor + 16;
 		}
+		if (done)
+		{
+			break;
+		}
 	}
 
 	const fckc_size_t tail = (fckc_size_t)(end - copy_from);
@@ -863,15 +853,14 @@ char *tokens_splice_escaped_newlines(kll_allocator *persistent, char *source, fc
 	return result;
 }
 
-token_soa *tokenise_simd(struct kll_allocator *allocator, char *source)
+token_soa *tokenise_simd(struct kll_allocator *allocator, char *source, fckc_size_t capacity)
 {
-	const fckc_i128 newline         = fck_simd_i128_set1_i8('\n');
-	const fckc_i128 carriage_return = fck_simd_i128_set1_i8('\r');
-	const fckc_i128 slash           = fck_simd_i128_set1_i8('/');
-	const fckc_i128 star            = fck_simd_i128_set1_i8('*');
-	const fckc_i128 single_quote    = fck_simd_i128_set1_i8('\'');
-	const fckc_i128 double_quote    = fck_simd_i128_set1_i8('"');
-	const fckc_i128 backslash       = fck_simd_i128_set1_i8('\\');
+	const fckc_i128 newline      = fck_simd_i128_set1_i8('\n');
+	const fckc_i128 slash        = fck_simd_i128_set1_i8('/');
+	const fckc_i128 star         = fck_simd_i128_set1_i8('*');
+	const fckc_i128 single_quote = fck_simd_i128_set1_i8('\'');
+	const fckc_i128 double_quote = fck_simd_i128_set1_i8('"');
+	const fckc_i128 backslash    = fck_simd_i128_set1_i8('\\');
 
 	const fckc_i128 space     = fck_simd_i128_set1_i8(' ');
 	const fckc_i128 space_min = fck_simd_i128_set1_i8('\t' - 1);
@@ -890,9 +879,6 @@ token_soa *tokenise_simd(struct kll_allocator *allocator, char *source)
 	const fckc_i128 mask_minus = fck_simd_i128_set1_i8('-');
 	const fckc_i128 mask_e     = fck_simd_i128_set1_i8('e');
 	const fckc_i128 mask_p     = fck_simd_i128_set1_i8('p');
-
-	const fckc_i128 mask_0 = fck_simd_i128_set1_i8('0');
-	const fckc_i128 mask_x = fck_simd_i128_set1_i8('x');
 
 	const fckc_i128 mask_space = fck_simd_i128_set1_i8(chartype_space);
 	const fckc_i128 mask_digit = fck_simd_i128_set1_i8(chartype_digit);
@@ -949,7 +935,7 @@ token_soa *tokenise_simd(struct kll_allocator *allocator, char *source)
 	// [char(0); char(8)]	-> ignored
 	// [char(14); char(31)]	-> ignored
 
-	token_soa *result = token_soa_new(allocator, 512);
+	token_soa *result = token_soa_new(allocator, capacity);
 
 	char *checkpoint = NULL;
 	int   active     = 0xFFFF;
@@ -1049,8 +1035,6 @@ token_soa *tokenise_simd(struct kll_allocator *allocator, char *source)
 
 			e = fck_simd_i128_cmpeq_i8(lower_case, mask_e);
 			p = fck_simd_i128_cmpeq_i8(lower_case, mask_p);
-
-			const fckc_i128 e_or_p = fck_simd_i128_or(e, p);
 
 			const fckc_i128 next_minus = fck_simd_i128_cmpeq_i8(original[1], mask_minus);
 			const fckc_i128 next_plus  = fck_simd_i128_cmpeq_i8(original[1], mask_plus);
@@ -1302,10 +1286,11 @@ token_soa *tokenise_simd(struct kll_allocator *allocator, char *source)
 
 					for (char *at = raw; at < end;)
 					{
-						if (!valid_symbol_chars[*at])
+						if (!valid_symbol_chars[to_int(*at)])
 						{
 							const source_text text = source_text_from_string_length(at, 1);
 							token_soa_add_from_object(allocator, &result, token_create_invalid(&text));
+							fck_assert(0);
 							at = at + 1;
 							continue;
 						}
@@ -1340,8 +1325,11 @@ token_soa *tokenise_simd(struct kll_allocator *allocator, char *source)
 					}
 					// hint.directive_source = punct_type == token_punctuator_hash ? end - 1 : NULL;
 
-					if (category == token_category_punctuator_single && punct_type == token_to_any(token_punctuator_single_dot) ||
-					    !fck_isdigit(*end))
+					if (category != token_category_punctuator_single || punct_type != token_to_any(token_punctuator_single_dot))
+					{
+						break;
+					}
+					if (!fck_isdigit(*end))
 					{
 						break;
 					}
@@ -1383,6 +1371,7 @@ token_soa *tokenise_simd(struct kll_allocator *allocator, char *source)
 
 						const char       *end = cursor + consumed;
 						const fckc_size_t len = to_size_t(end - raw);
+						(void)len;
 						for (const char *current = raw; current != end; current++)
 						{
 							const char c = *current;
@@ -1410,6 +1399,7 @@ token_soa *tokenise_simd(struct kll_allocator *allocator, char *source)
 					const int         consumed = (int)fck_lszcnt_u32(closing);
 					const char       *end      = cursor + consumed;
 					const fckc_size_t len      = to_size_t(end - raw);
+					(void)len;
 
 					carry.has.line_comment = (closing == 0);
 					if (!carry.has.line_comment)
@@ -1430,6 +1420,7 @@ token_soa *tokenise_simd(struct kll_allocator *allocator, char *source)
 					const int         consumed = (int)fck_lszcnt_u32(closing) + 2;
 					const char       *end      = cursor + consumed;
 					const fckc_size_t len      = to_size_t(end - raw);
+					(void)len;
 
 					carry.has.block_comment = (closing == 0);
 					if (carry.has.block_comment)
@@ -1479,8 +1470,7 @@ token_soa *tokenise_simd(struct kll_allocator *allocator, char *source)
 					// TODO: There has to be a nicer way for the closing part
 					const int closing = (chunk.single_quotes | chunk.nulls) & (is_new_token ? (~0U << (index + 1)) : 0xFFFF);
 
-					const int   consumed = (int)fck_lszcnt_u32(closing) + 1;
-					const char *end      = cursor + consumed;
+					const int consumed = (int)fck_lszcnt_u32(closing) + 1;
 
 					carry.has.single_quote = (closing == 0);
 					if (!carry.has.single_quote)
@@ -1507,8 +1497,6 @@ token_soa *tokenise_simd(struct kll_allocator *allocator, char *source)
 				// I forgot why I wrote it like this, but fuck it
 				if (hint.include)
 				{
-					const int is_starting = hint.header_name_source == NULL;
-
 					if (hint.header_name_source == NULL)
 					{
 						token            *tokens;
@@ -1559,8 +1547,6 @@ token_soa *tokenise_simd(struct kll_allocator *allocator, char *source)
 							}
 							if (token->category == token_category_punctuator_single && token->type == token_punctuator_single_greater)
 							{
-								const fckc_size_t leftover = count - index - 1;
-
 								// [hint.header_name_token; index]	-> Need to get removed
 								// ]index; count[					-> Need to get added again (moved)
 								result->count = hint.header_name_token;
@@ -1620,13 +1606,33 @@ static struct token_soa *gen_tokensise_buffer(struct kll_allocator *persistent, 
 
 	char             *simd_source;
 	const fckc_size_t simd_len = text_buffer_create((kll_allocator *)temp, len, &simd_source);
+	memset(simd_source, 0, simd_len);
 	memcpy(simd_source, source, len);
 
 	// Persistent text!
 	char *spliced_source = tokens_splice_escaped_newlines(persistent, simd_source, simd_len);
 
 	// Peristent tokens!
-	token_soa *soa = tokenise_simd(persistent, spliced_source);
+	token_soa *soa = tokenise_simd(persistent, spliced_source, 512);
+
+	const source_text *text;
+	const token       *tokens;
+	const fckc_size_t  count = token_soa_split_const(soa, &text, &tokens);
+	for (fckc_size_t index = 0; index < count; index++)
+	{
+		// if (token_is(tokens[index], token_category_punctuator_multi, token_punctuator_multi_hash_hash))
+		{
+			const source_text *current = text + index;
+			const char        *raw     = source_text_get(current);
+			if (current->len == 2)
+			{
+				if (raw[0] == '#' && raw[1] != '#')
+				{
+					break;
+				}
+			}
+		}
+	}
 
 	// const source_text raw = {0};
 	// const token       tok = {0};
@@ -1664,7 +1670,7 @@ void gen_database_delete(gen_database *database)
 	kll->arena->destroy(database->lifetime);
 }
 
-const gen_entry *gen_tokenise(gen_database *database, const char *name, const char *path)
+const gen_entry *gen_tokenise_from_file(gen_database *database, const char *name, const char *path)
 {
 	kll_reset(database->temp);
 
@@ -1716,4 +1722,27 @@ const gen_entry *gen_database_get(gen_database *database, const char *name, fckc
 		return entry;
 	}
 	return NULL;
+}
+
+const gen_entry *gen_database_get_from_cstring(struct gen_database *database, const char *name)
+{
+	return gen_database_get(database, name, strlen(name));
+}
+
+struct token_soa *gen_tokensise(struct kll_allocator *persistent, struct kll_arena *temp, char *source, fckc_size_t len)
+{
+	token_soa *soa = gen_tokensise_buffer(persistent, temp, source, len);
+	return soa;
+}
+
+struct token_soa *gen_tokenise_glue(kll_arena *arena, source_text lhs, source_text rhs)
+{
+	fck_assert(lhs.len != 0 && rhs.len != 0 && "I honestly do not care if you dislike this assert");
+
+	const fckc_size_t total  = lhs.len + rhs.len + 16;
+	char             *buffer = (char *)kll_malloc(arena, total);
+	memcpy(buffer + 0, source_text_get(&lhs), lhs.len);
+	memcpy(buffer + lhs.len, source_text_get(&rhs), rhs.len);
+	token_soa *soa = tokenise_simd(kll_as_allocator(arena), buffer, 1);
+	return soa;
 }

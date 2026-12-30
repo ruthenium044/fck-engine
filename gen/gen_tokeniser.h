@@ -39,6 +39,8 @@ typedef enum token_any_type
 
 typedef enum token_common_type
 {
+	// Having category common only with identifier is a bit stupid tbh
+	// The author of this is a stupid, stupid man
 	token_common_identifier,
 
 	token_common_count,
@@ -175,7 +177,7 @@ typedef enum token_punctuator_single_type
 	token_punctuator_single_equal,
 	// TODO: Maybe move to pp
 	token_punctuator_single_hash,
-	
+
 	token_punctuator_single_count,
 	token_punctuator_single_invalid = token_punctuator_single_count,
 } token_punctuator_single_type;
@@ -211,12 +213,12 @@ typedef enum token_punctuator_multi_type
 	// TODO: Maybe move to pp
 	token_punctuator_multi_hash_hash,
 
-	//token_punctuator_multi_digraph_lbracket,
-	//token_punctuator_multi_digraph_rbracket,
-	//token_punctuator_multi_digraph_lbrace,
-	//token_punctuator_multi_digraph_rbrace,
-	//token_punctuator_multi_digraph_hash,
-	//token_punctuator_multi_digraph_hash_hash,
+	// token_punctuator_multi_digraph_lbracket,
+	// token_punctuator_multi_digraph_rbracket,
+	// token_punctuator_multi_digraph_lbrace,
+	// token_punctuator_multi_digraph_rbrace,
+	// token_punctuator_multi_digraph_hash,
+	// token_punctuator_multi_digraph_hash_hash,
 
 	token_punctuator_multi_count,
 	token_punctuator_multi_invalid = token_punctuator_multi_count,
@@ -267,6 +269,8 @@ fckc_size_t       token_soa_split_const(const struct token_soa *soa, const sourc
 fckc_size_t       token_soa_split(struct token_soa *soa, source_text **text, token **tokens);
 void              token_soa_add(struct kll_allocator *allocator, struct token_soa **psoa, const source_text *text, const token *tok);
 
+void token_soa_add_range(struct kll_allocator *a, struct token_soa **psoa, const source_text *s, const token *t, fckc_size_t c);
+
 typedef struct gen_entry
 {
 	fckc_u64          hash;
@@ -279,13 +283,26 @@ struct gen_database;
 
 struct gen_database *gen_database_new(struct kll_allocator *allocator);
 void                 gen_database_delete(struct gen_database *database);
-const gen_entry     *gen_tokenise(struct gen_database *database, const char *name, const char *path);
+const gen_entry     *gen_tokenise_from_file(struct gen_database *database, const char *name, const char *path);
 const gen_entry     *gen_database_get(struct gen_database *database, const char *name, fckc_size_t len);
+const gen_entry     *gen_database_get_from_cstring(struct gen_database *database, const char *name);
+
+struct token_soa *gen_tokensise(struct kll_allocator *persistent, struct kll_arena *temp, char *source, fckc_size_t len);
+
+struct token_soa *gen_tokenise_glue(struct kll_arena *arena, source_text lhs, source_text rhs);
 
 int         source_text_equals(const source_text *lhs, const source_text *rhs);
 source_text source_text_from_string_length(const char *text, fckc_size_t len);
 
-#define source_text_from_literal(txt) source_text_from_string_length((txt), sizeof("" txt "") - 1);
+// TODO: Absolutely fucking remove this one later - Or make it look nice ;)
+void tokens_print(struct token_soa *soa);
+
+#define source_text_from_literal(txt) source_text_from_string_length((txt), sizeof("" txt "") - 1)
+
+inline static int source_text_empty(const source_text *text)
+{
+	return text->len ? 0 : 1;
+}
 
 static inline const char *source_text_get(const source_text *text)
 {

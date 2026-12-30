@@ -80,6 +80,6 @@ struct kll_allocator;
 struct kll_arena;
 struct gen_entry;
 struct gen_database;
-int gen_parse(struct gen_database *gendb, const struct gen_entry *entry);
+int gen_parse_v2(struct gen_database *gendb, const struct gen_entry *entry);
 
 #endif // !GEN_PARSER_H_INCLUDED

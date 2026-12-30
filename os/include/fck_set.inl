@@ -17,10 +17,10 @@
 //	FCK_SET_KEY_STALE = 2LLU, // 10 (11 is unsed... - 1 wasted bit)
 // } fck_set_key_state;
 
-#define fck_set_cookie ((fckc_size_t)0xDEAD537)
-#define fck_set_key_empty  0LLU
-#define fck_set_key_taken  1LLU
-#define fck_set_key_stale  2LLU
+#define fck_set_cookie    ((fckc_size_t)0xDEAD537)
+#define fck_set_key_empty 0LLU
+#define fck_set_key_taken 1LLU
+#define fck_set_key_stale 2LLU
 
 typedef struct fck_set_state
 {
@@ -96,7 +96,7 @@ static inline void fck_set_untyped_clear(void *ptr)
 	info->stale = 0;
 }
 
-static inline  void fck_set_untyped_rehash(fck_set_info **info_ref, void **ptr)
+static inline void fck_set_untyped_rehash(fck_set_info **info_ref, void **ptr)
 {
 	fck_set_info *info = *info_ref;
 	if (info->size + info->stale >= (info->capacity >> 1))
@@ -174,6 +174,7 @@ static inline fckc_size_t fck_set_untyped_weak_add(void **ptr, fckc_u64 hash)
 			{
 				info->stale = info->stale - 1;
 			}
+
 			info->size  = info->size + 1;
 			key->hash   = hash;
 			state->mask = state->mask & ~stale_mask;
@@ -208,16 +209,16 @@ static inline void fck_set_untyped_remove(void *ptr, fckc_u64 hash)
 	fckc_size_t has = fck_set_untyped_find(ptr, hash);
 	if (has)
 	{
-		fckc_size_t    at    = has - 1;
-		fck_set_state *state = info->states + (at / 32);
-		fck_set_key   *key   = info->keys + at;
+		const fckc_size_t at    = has - 1;
+		fck_set_state    *state = info->states + (at / 32);
+		fck_set_key      *key   = info->keys + at;
 
-		fckc_u64 stale_mask = fck_set_key_stale << ((at % 32) * 2);
-		fckc_u64 taken_mask = fck_set_key_taken << ((at % 32) * 2);
-		state->mask         = state->mask & ~taken_mask;
-		state->mask         = state->mask | stale_mask;
-		info->size          = info->size - 1;
-		info->stale         = info->stale + 1;
+		const fckc_u64 stale_mask = fck_set_key_stale << ((at % 32) * 2);
+		const fckc_u64 taken_mask = fck_set_key_taken << ((at % 32) * 2);
+		state->mask               = state->mask & ~taken_mask;
+		state->mask               = state->mask | stale_mask;
+		info->size                = info->size - 1;
+		info->stale               = info->stale + 1;
 	}
 }
 

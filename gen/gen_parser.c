@@ -12,6 +12,8 @@
 
 #include <fck_dynarr.h>
 
+#include <fck_os.h>
+
 #include <fckc_simd.h>
 
 #include <fckc_bits.h>
@@ -22,61 +24,16 @@
 
 #include <limits.h>
 
+#include <stdio.h>
+
+#define gen_pp_define_v2_hash_unused    0x0
+#define gen_pp_define_v2_hash_tombstone 0x1
+
 typedef enum gen_eval_mode
 {
 	gen_eval_discard,
 	gen_eval_compute,
 } gen_eval_mode;
-
-typedef struct gen_pp_eval_stack
-{
-	// Is 64 down enough? UUUH
-	fckc_u64 taken;
-	fckc_u64 depth;
-} gen_pp_eval_stack;
-
-typedef struct gen_parse_view
-{
-	const source_text *source;
-	const token       *token;
-	fckc_size_t        relative;
-	fckc_size_t        count;
-} gen_parse_view;
-
-typedef struct gen_pp_parameter
-{
-	source_text source;
-	token       token;
-} gen_pp_parameter;
-
-typedef struct gen_pp_define
-{
-	source_text identifier;
-
-	/* dynarry */ gen_pp_parameter *parameters;
-	gen_parse_view                  replacement;
-} gen_pp_define;
-
-typedef struct gen_pp
-{
-	/* set */ gen_pp_define *defines;
-	gen_pp_eval_stack        evals;
-} gen_pp;
-
-typedef struct gen_parser
-{
-	gen_database *gendb;
-
-	const struct token_soa *soa;
-
-	fckc_size_t cursor;
-	fckc_size_t begin;
-	fckc_size_t end;
-
-	struct token_soa *result;
-
-	gen_pp pp;
-} gen_parser;
 
 typedef enum gen_pp_op_type
 {
@@ -100,44 +57,58 @@ typedef enum gen_pp_op_type
 	gen_pp_op_divide,        // 11
 	gen_pp_op_modulus,       // 11
 
-	gen_pp_op_constant,
+	gen_pp_op_signed_constant,
+	gen_pp_op_unsigned_constant,
 	gen_pp_op_parsing_error,
 	gen_pp_op_parsing_discarded,
 } gen_pp_op_type;
 
 typedef struct gen_pp_op
 {
-	source_text    raw;
-	gen_pp_op_type type;
+	source_text raw;
 	// What a long ugly name
-	int            is_unsigned;
 	union {
 		intmax_t  i64;
 		uintmax_t u64;
 	} value;
+	gen_pp_op_type type;
+	// TODO: if type == error -> reason; maybe even for discarded
 } gen_pp_op;
 
+typedef struct gen_pp_eval_stack
+{
+	// Is 64 down enough? UUUH
+	fckc_u64 taken;
+	fckc_u64 depth;
+} gen_pp_eval_stack;
+
+typedef struct gen_pp_parameter
+{
+	source_text source;
+	token       token;
+} gen_pp_parameter;
+
+#define gen_pp_constant_any(inttype, operand)                                                                                              \
+	((operand).type == gen_pp_op_unsigned_constant ? (inttype)(operand).value.u64 : (inttype)(operand).value.i64)
+
+#define gen_pp_constant_binary_is_unsigned(lhs, rhs)                                                                                       \
+	((lhs).type == gen_pp_op_unsigned_constant || (rhs).type == gen_pp_op_unsigned_constant)
+
 #define gen_pp_constant_evaluation_binary_any(source, op, lhs, rhs)                                                                        \
-	(((lhs).is_unsigned || (rhs).is_unsigned)                                                                                              \
-	     ? (gen_pp_op){.type        = gen_pp_op_constant,                                                                                  \
-	                   .raw         = (source),                                                                                            \
-	                   .is_unsigned = 1,                                                                                                   \
-	                   .value.u64   = (((lhs).is_unsigned ? (lhs).value.u64 : (uint64_t)(lhs).value.i64)op(                                \
-                           (rhs).is_unsigned ? (rhs).value.u64 : (uint64_t)(rhs).value.i64))}                                            \
-	     : (gen_pp_op){.type = gen_pp_op_constant, .raw = (source), .is_unsigned = 0, .value.i64 = ((lhs).value.i64 op(rhs).value.i64)})
+	((gen_pp_constant_binary_is_unsigned((lhs), (rhs)))                                                                                    \
+	     ? (gen_pp_op){.type      = gen_pp_op_unsigned_constant,                                                                           \
+	                   .raw       = (source),                                                                                              \
+	                   .value.u64 = (gen_pp_constant_any(fckc_u64, (lhs)) op gen_pp_constant_any(fckc_u64, (rhs)))}                        \
+	     : (gen_pp_op){.type      = gen_pp_op_signed_constant,                                                                             \
+	                   .raw       = (source),                                                                                              \
+	                   .value.u64 = (gen_pp_constant_any(fckc_i64, (lhs)) op gen_pp_constant_any(fckc_i64, (rhs)))})
 
 #define gen_pp_constant_evaluation_binary_signed(source, op, lhs, rhs)                                                                     \
-	((gen_pp_op){.raw         = (source),                                                                                                  \
-	             .type        = gen_pp_op_constant,                                                                                        \
-	             .is_unsigned = 0,                                                                                                         \
-	             .value.i64 =                                                                                                              \
-	                 (((lhs).is_unsigned || (rhs).is_unsigned) ? ((((lhs).is_unsigned ? (lhs).value.u64 : (uint64_t)(lhs).value.i64)op(    \
-																	  (rhs).is_unsigned ? (rhs).value.u64 : (uint64_t)(rhs).value.i64))    \
-	                                                                  ? 1LL                                                                \
-	                                                                  : 0LL)                                                               \
-	                                                           : (((lhs).value.i64 op(rhs).value.i64) ? 1LL : 0LL))})
-
-#define gen_parser_for(parser) for ((parser)->cursor = (parser)->begin; (parser)->cursor < (parser)->end; (parser)->cursor++)
+	((gen_pp_op){.raw       = (source),                                                                                                    \
+	             .type      = gen_pp_op_signed_constant,                                                                                   \
+	             .value.i64 = ((gen_pp_constant_binary_is_unsigned((lhs), (rhs)))                                                          \
+	                               ? ((gen_pp_constant_any(fckc_u64, (lhs)) op gen_pp_constant_any(fckc_u64, (rhs))) ? 1LL : 0LL)          \
+	                               : ((gen_pp_constant_any(fckc_i64, (lhs)) op gen_pp_constant_any(fckc_i64, (rhs))) ? 1LL : 0LL))})
 
 static unsigned int gen_hex_digit(char x)
 {
@@ -212,11 +183,11 @@ static inline gen_pp_op gen_pp_op_parse_from_char_literal(const source_text *raw
 			// We just skip over the escaped char
 			index = index + 1;
 
-			fckc_u64 offset = 1; // Speculation for all cases but octal and hex
+			fckc_size_t offset = 1; // Speculation for all cases but octal and hex
 			switch (text[index])
 			{
 			// Escaped and defaulted... well, you can escape a lot
-			default  : value = text[index]; break;
+			default  : value = to_u64(text[index]); break;
 			case '\\': value = to_u64('\\'); break;
 			case '\'': value = to_u64('\''); break;
 			case '"' : value = to_u64('\"'); break;
@@ -254,17 +225,16 @@ static inline gen_pp_op gen_pp_op_parse_from_char_literal(const source_text *raw
 		}
 		else
 		{
-			value = text[index];
+			value = to_u64(text[index]);
 		}
 
 		sum = (sum << 8) | (value & 0xFF);
 	}
 
 	const gen_pp_op result = {
-		.raw         = *raw,
-		.type        = gen_pp_op_constant,
-		.is_unsigned = 1,
-		.value.u64   = sum,
+		.raw       = *raw,
+		.type      = gen_pp_op_unsigned_constant,
+		.value.u64 = sum,
 	};
 	return result;
 }
@@ -309,6 +279,12 @@ static inline gen_pp_op gen_pp_op_create_op(const source_text *raw, const token 
 		.raw  = *raw,
 		.type = type,
 	};
+	return result;
+}
+
+static inline gen_pp_op gen_pp_op_create_signed_constant(const source_text *raw, fckc_i64 value)
+{
+	const gen_pp_op result = {.raw = *raw, .type = gen_pp_op_signed_constant, .value.i64 = value};
 	return result;
 }
 
@@ -371,20 +347,24 @@ static inline gen_pp_op gen_pp_op_parse_from_integer(const source_text *raw)
 
 	gen_pp_op result = {
 		.raw       = *raw,
-		.type      = gen_pp_op_constant,
+		.type      = gen_pp_op_signed_constant,
 		.value.u64 = value,
 	};
 
 	if (base != 10 && value > to_u64(LLONG_MAX))
 	{
-		result.is_unsigned = 1;
+		result.type = gen_pp_op_unsigned_constant;
 	}
 	for (fckc_size_t index = end; index < len; index++)
 	{
-		result.is_unsigned = result.is_unsigned || begin[index] == 'u' || begin[index] == 'U';
+		if (begin[index] == 'u' || begin[index] == 'U')
+		{
+			result.type = gen_pp_op_unsigned_constant;
+			break;
+		}
 	}
 
-	if (!result.is_unsigned)
+	if (result.type == gen_pp_op_signed_constant)
 	{
 		// Can never actually have a minus unless it runs through unary lmao
 		result.value.i64 = to_i64(value);
@@ -447,120 +427,9 @@ static inline void gen_pp_eval_stack_pop(gen_pp_eval_stack *stack)
 
 static inline fckc_u64 source_text_hash(const source_text *text)
 {
-	return fck_hash(source_text_get(text), text->len);
-}
-
-static inline fckc_u64 gen_pp_define_hash_by_name(const source_text *text)
-{
-	const fckc_u64 id   = source_text_hash(text);
-	const fckc_u64 hash = id;
+	const fckc_u64 hash = fck_hash(source_text_get(text), text->len);
+	fck_assert(hash != gen_pp_define_v2_hash_unused && hash != gen_pp_define_v2_hash_tombstone);
 	return hash;
-}
-
-static inline fckc_u64 gen_pp_define_hash(const gen_pp_define *def)
-{
-	const fckc_u64 hash = gen_pp_define_hash_by_name(&def->identifier);
-	return hash;
-}
-
-static inline const gen_pp_define *gen_pp_define_find(const gen_pp *pp, const source_text *text)
-{
-	const fckc_u64    hash   = gen_pp_define_hash_by_name(text);
-	const fckc_size_t result = fck_set_find(pp->defines, hash);
-	if (result)
-	{
-		const gen_pp_define *def = pp->defines + result - 1;
-		if (source_text_equals(&def->identifier, text))
-		{
-			return def;
-		}
-		// Uuhh, we should fix some stuff
-		fck_fail;
-	}
-	return NULL;
-}
-
-static inline void gen_pp_define_add(gen_pp *pp, const gen_pp_define *def)
-{
-	const fckc_u64 hash = gen_pp_define_hash(def);
-	fck_set_add(pp->defines, hash, *def);
-}
-
-static inline void gen_pp_define_remove_by_name(gen_pp *pp, const source_text *text)
-{
-	const fckc_u64 hash = gen_pp_define_hash_by_name(text);
-	fck_set_remove(pp->defines, hash);
-}
-
-static inline void gen_pp_define_remove(gen_pp *pp, const gen_pp_define *def)
-{
-	gen_pp_define_remove_by_name(pp, &def->identifier);
-}
-
-static inline void gen_parser_commit_view(gen_parser *parser, gen_parse_view *view)
-{
-	// Yeah, nothing will go wrong here lol
-	parser->cursor = parser->cursor + view->relative;
-	fck_assert(parser->cursor <= parser->end);
-	view->relative = 0;
-}
-
-static inline fckc_size_t gen_view_count(const gen_parse_view *view)
-{
-	return view->count;
-}
-
-static inline gen_parse_view gen_view_advance(const gen_parse_view *view, fckc_size_t increment)
-{
-	if (increment > view->count)
-	{
-		return (gen_parse_view){0};
-	}
-
-	const gen_parse_view result = {
-		.source   = view->source + increment,
-		.token    = view->token + increment,
-		.relative = view->relative + increment,
-		.count    = view->count - increment,
-	};
-
-	return result;
-}
-
-static inline gen_parse_view gen_view_slice(const gen_parse_view *view, fckc_size_t begin, fckc_size_t end)
-{
-	fck_assert(end <= view->count);
-	fck_assert(begin <= view->count);
-
-	const fckc_size_t count = to_size_t(end - begin);
-
-	const gen_parse_view result = {
-		.source   = view->source + begin,
-		.token    = view->token + begin,
-		.relative = view->relative + begin,
-		.count    = count,
-	};
-
-	return result;
-}
-
-static gen_parse_view gen_view(const gen_parser *parser, token_category category)
-{
-	const source_text *source;
-	const token       *tokens;
-	const fckc_size_t  count = token_soa_split_const(parser->soa, &source, &tokens);
-	fck_assert(count <= parser->end);
-
-	const token *token = tokens + parser->cursor;
-	fck_assert(token->category == category);
-
-	const gen_parse_view view = {
-		.source   = source + parser->cursor,
-		.token    = tokens + parser->cursor,
-		.relative = 0,
-		.count    = count - parser->cursor,
-	};
-	return view;
 }
 
 #define fck_swar_low  0x0101010101010101ULL
@@ -682,10 +551,17 @@ static inline fckc_size_t gen_find_u64(fckc_size_t accumulator, const token *tar
 	return 0;
 }
 
-static inline fckc_size_t gen_find(const gen_parse_view *view, token tok)
+static inline fckc_size_t gen_find(const token *tokens, fckc_size_t count, fckc_size_t idx, token tok)
 {
-	const fckc_size_t slack = view->count % 16;
-	const fckc_size_t simd  = view->count - slack;
+	if (idx > count)
+	{
+		return 0LLU;
+	}
+	tokens = tokens + idx;
+	count  = count - idx;
+
+	const fckc_size_t slack = count % 16;
+	const fckc_size_t simd  = count - slack;
 
 	fckc_u8 needle;
 	fck_static_assert(sizeof(tok) == sizeof(needle), "Size is not matching");
@@ -696,244 +572,55 @@ static inline fckc_size_t gen_find(const gen_parse_view *view, token tok)
 	const fckc_size_t step = sizeof(fckc_i128) / sizeof(token);
 
 	// TODO: Throughput might be better if we go with two chunks rather than 1
-	fckc_size_t index = 0;
-	for (; index < simd; index = index + step)
 	{
-		const token *current = view->token + index;
-
-		const fckc_i128 tokens = fck_simd_i128_loadu(current);
-		const fckc_i128 cmp    = fck_simd_i128_cmpeq_i8(prefix, tokens);
-		const fckc_u16  mask   = to_u16(fck_simd_i128_movemask_i8(cmp));
-		if (mask)
+		fckc_size_t index = 0;
+		for (; index < simd; index = index + step)
 		{
-			const int result = fck_lszcnt_u32(mask);
-			return index + result + 1;
+			const token *current = tokens + index;
+
+			const fckc_i128 tokens = fck_simd_i128_loadu(current);
+			const fckc_i128 cmp    = fck_simd_i128_cmpeq_i8(prefix, tokens);
+			const fckc_u16  mask   = to_u16(fck_simd_i128_movemask_i8(cmp));
+			if (mask)
+			{
+				const int result = fck_lszcnt_u32(mask);
+				return index + result + idx + 1;
+			}
 		}
 	}
 
-	const token *next = view->token + index;
+	const token *next = tokens + simd;
 
+	fckc_size_t accumulator = simd + idx;
 	if (slack >= sizeof(fckc_u64))
 	{
 		// If we do not want to hit SIMD fallback, we can also adjust u64 path to handle N >= 16
-		return gen_find_u64(index, next, slack, needle);
+		return gen_find_u64(accumulator, next, slack, needle);
 	}
 	if (slack >= sizeof(fckc_u32))
 	{
-		return gen_find_u32(index, next, slack, needle);
+		return gen_find_u32(accumulator, next, slack, needle);
 	}
 	if (slack >= sizeof(fckc_u16))
 	{
-		return gen_find_u16(index, next, slack, needle);
+		return gen_find_u16(accumulator, next, slack, needle);
 	}
 	if (slack >= sizeof(fckc_u8))
 	{
-		return gen_find_u8(index, next, needle);
+		return gen_find_u8(accumulator, next, needle);
 	}
 	return 0;
 }
 
-static inline void gen_parse_common(gen_parser *parser)
-{
-	const gen_parse_view view = gen_view(parser, token_category_common);
-
-	fck_assert(view.token->type == token_common_identifier);
-	// ...
-}
-
-static inline void gen_parse_keyword_standard(gen_parser *parser)
-{
-	const gen_parse_view view = gen_view(parser, token_category_keyword_standard);
-	switch (view.token->type)
-	{
-	default                             : fck_fail; break;
-	case token_keyword_standard_auto    : break;
-	case token_keyword_standard_break   : break;
-	case token_keyword_standard_case    : break;
-	case token_keyword_standard_char    : break;
-	case token_keyword_standard_const   : break;
-	case token_keyword_standard_continue: break;
-	case token_keyword_standard_default : break;
-	case token_keyword_standard_do      : break;
-	case token_keyword_standard_double  : break;
-	case token_keyword_standard_else    : break;
-	case token_keyword_standard_enum    : break;
-	case token_keyword_standard_extern  : break;
-	case token_keyword_standard_float   : break;
-	case token_keyword_standard_for     : break;
-	case token_keyword_standard_goto    : break;
-	case token_keyword_standard_if      : break;
-	case token_keyword_standard_int     : break;
-	case token_keyword_standard_long    : break;
-	case token_keyword_standard_register: break;
-	case token_keyword_standard_return  : break;
-	case token_keyword_standard_short   : break;
-	case token_keyword_standard_signed  : break;
-	case token_keyword_standard_sizeof  : break;
-	case token_keyword_standard_static  : break;
-	case token_keyword_standard_struct  : break;
-	case token_keyword_standard_switch  : break;
-	case token_keyword_standard_typedef : break;
-	case token_keyword_standard_union   : break;
-	case token_keyword_standard_unsigned: break;
-	case token_keyword_standard_void    : break;
-	case token_keyword_standard_volatile: break;
-	case token_keyword_standard_while   : break;
-	}
-}
-
-static inline void gen_parse_keyword_extended(gen_parser *parser)
-{
-	const gen_parse_view view = gen_view(parser, token_category_keyword_extended);
-	switch (view.token->type)
-	{
-	default                                  : fck_fail; break;
-	case token_keyword_extended_inline       : break;
-	case token_keyword_extended_restrict     : break;
-	case token_keyword_extended_Alignas      : break;
-	case token_keyword_extended_Alignof      : break;
-	case token_keyword_extended_Atomic       : break;
-	case token_keyword_extended_Bool         : break;
-	case token_keyword_extended_Complex      : break;
-	case token_keyword_extended_Generic      : break;
-	case token_keyword_extended_Imaginary    : break;
-	case token_keyword_extended_Noreturn     : break;
-	case token_keyword_extended_Thread_local : break;
-	case token_keyword_extended_Static_assert: break;
-	}
-}
-
-static inline void gen_parse_constant(gen_parser *parser)
-{
-	const gen_parse_view view = gen_view(parser, token_category_constant);
-	switch (view.token->type)
-	{
-	default                    : fck_fail; break;
-	case token_constant_string : break;
-	case token_constant_char   : break;
-	case token_constant_integer: break;
-	case token_constant_decimal: break;
-	}
-}
-
-static inline fckc_size_t gen_inc(gen_parser *parser, fckc_size_t increment)
-{
-	fck_assert(parser->cursor < parser->end);
-
-	parser->cursor = parser->cursor + increment;
-	return parser->cursor;
-}
-
-static inline fckc_size_t gen_dec(gen_parser *parser, fckc_size_t decrement)
-{
-	fck_assert(parser->cursor > parser->begin);
-
-	parser->cursor = parser->cursor - decrement;
-	return parser->cursor;
-}
-
-static inline fckc_size_t gen_newline(const gen_parse_view *view)
-{
-	const fckc_size_t newline = gen_find(view, make_token(token_category_punctuator_single, token_punctuator_single_newline));
-	fck_assert(newline);
-	return newline - 1;
-}
-
-static inline gen_parse_view gen_define_parameter_list(kll_allocator *allocator, gen_parse_view it, gen_pp_parameter **output)
-{
-	if (token_is_not(*it.token, token_category_punctuator_single, token_punctuator_single_lparen))
-	{
-		return it;
-	}
-
-	// 2,	3,		5,			7
-	// 0,	1,		2,			3
-	// ()	(...)	(x, y)		(x, y, z)
-	// There is a mathematical formula for this!
-	// (x - 1) / 2
-	const fckc_size_t result = gen_find(&it, make_token(token_category_punctuator_single, token_punctuator_single_rparen));
-	if (result)
-	{
-		const fckc_size_t at = result - 1;
-
-		gen_parse_view lit = gen_view_slice(&it, 0, at);
-
-		const fckc_size_t count = at / 2;
-
-		// TODO: maybe enforce that the count calculation is correct
-		*output = fck_dynarr_new(gen_pp_parameter, allocator, count);
-		while (gen_view_count(&lit))
-		{
-			if (token_is(*lit.token, token_category_common, token_common_identifier))
-			{
-				const gen_pp_parameter parameter = {.source = *lit.source, .token = *lit.token};
-				fck_dynarr_add(*output, parameter);
-			}
-			else if (token_is(*lit.token, token_category_punctuator_multi, token_punctuator_multi_ellipsis))
-			{
-				const source_text source = source_text_from_literal("__VA_ARGS__");
-				const token       tok    = make_token(token_category_preprocessor, token_preprocessor_va_args);
-
-				const gen_pp_parameter parameter = {.source = source, .token = tok};
-				fck_dynarr_add(*output, parameter);
-			}
-			it = gen_view_advance(&it, 1);
-		}
-	}
-	it = gen_view_advance(&it, result);
-	return it;
-}
-
-static inline fckc_size_t gen_is_defined(gen_parser *parser, gen_parse_view *it)
-{
-	*it = gen_view_advance(it, 1);
-
-	fck_assert(token_is(*it->token, token_category_common, token_common_identifier));
-	const source_text identifier = *it->source;
-
-	const fckc_size_t result = gen_pp_define_find(&parser->pp, &identifier) ? 1LLU : 0LLU;
-
-	*it = gen_view_advance(it, gen_newline(it));
-	fck_assert(token_is(*it->token, token_category_punctuator_single, token_punctuator_single_newline));
-
-	gen_parser_commit_view(parser, it);
-	return result;
-}
-
-static inline fckc_i128 gen_pp_simd_mask(token_preprocessor_type type)
-{
-	const token tok = make_token(token_category_preprocessor, type);
-
-	fckc_u8 value;
-	memcpy(&value, &tok, sizeof(tok));
-
-	const fckc_i128 mask = fck_simd_i128_set1_i8(value);
-	return mask;
-}
-
-static inline void gen_maybe_repeat_pp_branch(gen_parser *parser, gen_parse_view it)
-{
-	if (it.token->category == token_category_preprocessor)
-	{
-		switch (it.token->type)
-		{
-		default                         : break;
-		case token_preprocessor_elif    :
-		case token_preprocessor_elifdef :
-		case token_preprocessor_elifndef: gen_dec(parser, 1); break;
-		}
-	}
-}
-
 static inline int gen_pp_constant_as_boolean(gen_pp_op op)
 {
-	fck_assert(op.type == gen_pp_op_constant);
-	return op.is_unsigned ? op.value.u64 != 0LLU : op.value.i64 != 0LL;
+	fck_assert(op.type == gen_pp_op_signed_constant || op.type == gen_pp_op_unsigned_constant);
+	return op.type == gen_pp_op_unsigned_constant ? op.value.u64 != 0LLU : op.value.i64 != 0LL;
 }
 
 static inline gen_pp_op gen_pp_constant_evaluate_unary(gen_pp_op op, token_punctuator_single_type type)
 {
-	if (op.type != gen_pp_op_constant)
+	if (op.type != gen_pp_op_signed_constant && op.type != gen_pp_op_unsigned_constant)
 	{
 		return gen_pp_op_create_parsing_error(&op.raw);
 	}
@@ -943,7 +630,7 @@ static inline gen_pp_op gen_pp_constant_evaluate_unary(gen_pp_op op, token_punct
 	default                          : return gen_pp_op_create_parsing_error(&op.raw);
 	case token_punctuator_single_plus: return op;
 	case token_punctuator_single_minus:
-		if (op.is_unsigned)
+		if (op.type != gen_pp_op_unsigned_constant)
 		{
 			op.value.u64 = -op.value.u64;
 		}
@@ -953,7 +640,7 @@ static inline gen_pp_op gen_pp_constant_evaluate_unary(gen_pp_op op, token_punct
 		}
 		return op;
 	case token_punctuator_single_tilde:
-		if (op.is_unsigned)
+		if (op.type != gen_pp_op_unsigned_constant)
 		{
 			op.value.u64 = ~op.value.u64;
 		}
@@ -963,7 +650,7 @@ static inline gen_pp_op gen_pp_constant_evaluate_unary(gen_pp_op op, token_punct
 		}
 		return op;
 	case token_punctuator_single_exclaim:
-		if (op.is_unsigned)
+		if (op.type != gen_pp_op_unsigned_constant)
 		{
 			op.value.u64 = !op.value.u64;
 		}
@@ -975,115 +662,590 @@ static inline gen_pp_op gen_pp_constant_evaluate_unary(gen_pp_op op, token_punct
 	}
 }
 
-static gen_parse_view gen_pp_constant_evaluate(gen_pp *pp, gen_parse_view it, gen_pp_op *op, int prec, gen_eval_mode mode);
-
-static const gen_parse_view *gen_pp_marco_state_push(gen_pp *pp, gen_parse_view *it, const gen_pp_define *def, gen_eval_mode mode)
+typedef struct gen_token_segment
 {
-	if (def->parameters) // function-like macro needs arguments added to define table
+	fckc_size_t        count;
+	const token       *tokens;
+	const source_text *source;
+
+	struct gen_token_segment *next;
+} gen_token_segment;
+
+// This stream reallt is a bit of a nightmare
+// One file, top to bottom, easy
+// Macro? We need to do that shit first
+// Include? Same shit, evaluate first
+// So it seems like we need to squeeze all that shit in
+typedef struct gen_token_stream_v2
+{
+	kll_allocator     *allocator;
+	gen_token_segment *first;
+	// Token and source are symmetric - We use token as a pivot for everything
+	// These three bad boys below are allowed to get trivially read... I am too lazy to make functions
+	gen_token_segment *current;
+	const token       *token;
+	const source_text *source;
+
+	// Very ugly state... But it is, what it is!
+	const token       *previous_token;
+	const source_text *previous_source;
+} gen_token_stream_v2;
+
+typedef struct gen_pp_define_v2
+{
+	fckc_u64                        hash;
+	source_text                     identifier;
+	/* dynarry */ gen_pp_parameter *parameters;
+
+	struct
 	{
-		if (!token_is(*it->token, token_category_punctuator_single, token_punctuator_single_lparen))
+		const token       *tokens;
+		const source_text *source;
+		fckc_size_t        count;
+	} replacement;
+
+	// TODO: replacement list
+} gen_pp_define_v2;
+
+typedef struct gen_pp_define_v2_set
+{
+	fckc_size_t      capacity;
+	fckc_size_t      count;
+	kll_allocator   *allocator;
+	gen_pp_define_v2 entries[1];
+} gen_pp_define_v2_set;
+
+typedef struct gen_pp_v2
+{
+	// How about... scratch memory!
+	gen_pp_define_v2_set *defines;
+	gen_pp_eval_stack     evals;
+} gen_pp_v2;
+
+typedef struct gen_parser_v2
+{
+	gen_database *gendb;
+	gen_pp_v2     pp;
+} gen_parser_v2;
+
+static inline gen_pp_define_v2_set *gen_pp_define_v2_set_alloc(kll_allocator *allocator, fckc_size_t capacity)
+{
+	const fckc_size_t     total = offsetof(gen_pp_define_v2_set, entries[capacity]);
+	gen_pp_define_v2_set *set   = (gen_pp_define_v2_set *)kll_malloc(allocator, total);
+	memset(set, 0, total);
+	set->capacity  = capacity;
+	set->count     = 0;
+	set->allocator = allocator;
+	return set;
+}
+
+static inline void gen_pp_define_v2_set_free(gen_pp_define_v2_set *set)
+{
+	// TODO: Maybe free the parameter list!
+	kll_free(set->allocator, set);
+}
+
+static inline gen_pp_v2 gen_pp_v2_create(kll_allocator *allocator)
+{
+	const gen_pp_v2 result = {.defines = gen_pp_define_v2_set_alloc(allocator, 512)};
+	return result;
+}
+
+static inline void gen_pp_v2_destroy(gen_pp_v2 *pp)
+{
+	gen_pp_define_v2_set_free(pp->defines);
+	memset(pp, 0, sizeof(*pp));
+}
+
+static inline gen_parser_v2 gen_parser_v2_create(gen_database *gendb)
+{
+	kll_allocator      *allocator = kll_as_allocator(gendb->lifetime);
+	const gen_parser_v2 result    = {
+		   .gendb = gendb,
+		   .pp    = gen_pp_v2_create(allocator),
+    };
+	return result;
+}
+
+static inline void gen_parser_v2_destroy(gen_parser_v2 *parser)
+{
+	gen_pp_v2_destroy(&parser->pp);
+	memset(parser, 0, sizeof(*parser));
+}
+
+static inline fckc_size_t gen_pp_define_v2_set_find(gen_pp_define_v2_set *set, source_text identifier)
+{
+	const fckc_size_t hash = source_text_hash(&identifier);
+	for (fckc_size_t index = 0; index < set->capacity; index++)
+	{
+		const fckc_size_t slot   = (hash + index) % set->capacity;
+		gen_pp_define_v2 *define = set->entries + slot;
+		if (define->hash == gen_pp_define_v2_hash_unused)
 		{
-			return NULL;
+			return 0;
 		}
-		*it = gen_view_advance(it, 1);
-
+		if (define->hash == gen_pp_define_v2_hash_tombstone)
 		{
-			const fckc_size_t parameter_count = fck_dynarr_count(def->parameters);
-			fckc_size_t       parameter_index = 0;
+			continue;
+		}
 
-			int         depth = 0;
-			fckc_size_t end   = 0;
-			for (fckc_size_t index = 0; index < it->count; index++)
+		if (source_text_equals(&define->identifier, &identifier))
+		{
+			return slot + 1;
+		}
+	}
+	return 0;
+}
+
+static inline gen_pp_define_v2 *gen_pp_define_v2_set_add(gen_pp_define_v2_set **pset, source_text identifier)
+{
+	{
+		const fckc_size_t result = gen_pp_define_v2_set_find(*pset, identifier);
+		fck_assert(result == 0);
+		// if (result)
+		//{
+		//	return (*pset)->entries + result - 1;
+		// }
+	}
+
+	gen_pp_define_v2_set *set = *pset;
+	if (set->count >= set->capacity / 2)
+	{
+		gen_pp_define_v2_set *other = gen_pp_define_v2_set_alloc(set->allocator, set->capacity * 2);
+		for (fckc_size_t index = 0; index < set->capacity; index++)
+		{
+			gen_pp_define_v2 *define = set->entries + index;
+			if (define->hash != gen_pp_define_v2_hash_unused && define->hash != gen_pp_define_v2_hash_tombstone)
 			{
-				const token *current = it->token + index;
-				if (token_of(*current, token_category_punctuator_single))
-				{
-					switch (current->type)
-					{
-					default                            : fck_fail; break;
-					case token_punctuator_single_lparen: depth = depth + 1; break;
-					case token_punctuator_single_rparen: end = depth-- == 0 ? index : end; break;
-					case token_punctuator_single_comma : end = depth == 0 ? index : end; break;
-					}
-				}
-				if (mode == gen_eval_compute && end)
-				{
-					if (parameter_index >= parameter_count)
-					{
-						return NULL;
-					}
-
-					//
-					const gen_pp_parameter *parameter = def->parameters + parameter_index;
-					const gen_parse_view    argument  = gen_view_slice(it, 0, end);
-					const gen_pp_define     define    = {
-							   .identifier  = parameter->source,
-							   .replacement = argument,
-							   .parameters  = NULL, // object-like macro
-                    };
-					gen_pp_define_add(pp, &define);
-					parameter_index = parameter_index + 1;
-
-					*it   = gen_view_advance(it, end);
-					index = end = depth = 0;
-				}
-				if (depth < 0)
-				{
-					break;
-				}
+				gen_pp_define_v2 *item = gen_pp_define_v2_set_add(&other, define->identifier);
+				*item                  = *define;
 			}
 		}
-		// TODO: While adding the args, we also need to remove SELF to prevent recursion!
-
-		if (!token_is(*it->token, token_category_punctuator_single, token_punctuator_single_rparen))
-		{
-			return NULL;
-		}
-		*it = gen_view_advance(it, 1);
+		gen_pp_define_v2_set_free(set);
+		set = *pset = other;
 	}
-	return it;
-}
 
-static void gen_pp_marco_state_pop(gen_pp *pp, const gen_pp_define *def)
-{
-	if (def->parameters) // function-like macro needs removal of arguments from define table
+	const fckc_size_t hash = source_text_hash(&identifier);
+	for (fckc_size_t index = 0; index < set->capacity; index++)
 	{
-		const fckc_size_t count = fck_dynarr_count(def->parameters);
-		for (fckc_size_t index = 0; index < fck_dynarr_count(def->parameters); index++)
+		const fckc_size_t slot   = (hash + index) % set->capacity;
+		gen_pp_define_v2 *define = set->entries + slot;
+		if (define->hash == gen_pp_define_v2_hash_unused || define->hash == gen_pp_define_v2_hash_tombstone)
 		{
-			// TODO: Stack of streams, but the stack also needs to hold commands for pushing and popping!
-			gen_pp_parameter *parameter = def->parameters + index;
-			gen_pp_define_remove_by_name(pp, &parameter->source);
+			memset(define, 0, sizeof(*define));
+			define->hash       = hash;
+			define->identifier = identifier;
+			set->count         = set->count + 1;
+			return define;
 		}
 	}
+	return NULL;
 }
 
-static gen_parse_view gen_pp_constant_infix(gen_pp *pp, gen_parse_view it, gen_pp_op *left, int prec, gen_eval_mode mode);
-
-static gen_parse_view *gen_pp_macro_prefix(gen_pp *pp, gen_parse_view *it, gen_pp_op *left, gen_eval_mode mode)
+static inline gen_pp_define_v2 *gen_pp_define_v2_set_get_at(gen_pp_define_v2_set *set, fckc_size_t index)
 {
-	const gen_pp_define *def = gen_pp_define_find(pp, it->source);
-	if (def)
+	if (index >= set->capacity)
 	{
 		return NULL;
 	}
-	*it = gen_view_advance(it, 1);
 
-	if (gen_pp_marco_state_push(pp, it, def, mode))
+	gen_pp_define_v2 *define = set->entries + index;
+	if (define->hash == gen_pp_define_v2_hash_tombstone || define->hash == gen_pp_define_v2_hash_unused)
 	{
-		// If we do not evaluate, we can just skip all this junk
-		if (mode == gen_eval_compute)
-		{
-			(void)gen_pp_constant_evaluate(pp, def->replacement, left, 0, mode);
-			gen_pp_marco_state_pop(pp, def);
-		}
-		return it;
+		return NULL;
 	}
-	*left = gen_pp_op_create_parsing_error(it->source);
-	return it;
+	return define;
 }
 
-static inline gen_pp_op gen_pp_constant_evaluate_binary(gen_pp_op op, gen_pp_op lhs, gen_pp_op rhs)
+static inline void gen_pp_define_v2_set_remove_at(gen_pp_define_v2_set *set, fckc_size_t index)
+{
+	if (index >= set->capacity)
+	{
+		return;
+	}
+
+	gen_pp_define_v2 *define = set->entries + index;
+	if (define->hash != gen_pp_define_v2_hash_unused)
+	{
+		memset(define, 0, sizeof(*define));
+		define->hash = gen_pp_define_v2_hash_tombstone;
+	}
+}
+
+static inline void gen_pp_define_v2_set_remove(gen_pp_define_v2_set *set, source_text identifier)
+{
+	const fckc_size_t result = gen_pp_define_v2_set_find(set, identifier);
+	if (result)
+	{
+		gen_pp_define_v2_set_remove_at(set, result - 1);
+	}
+}
+
+static inline void gen_token_stream_v2_pop_front(gen_token_stream_v2 *stream)
+{
+	stream->current = stream->current->next;
+}
+
+static inline gen_token_segment *gen_token_segment_alloc(kll_allocator *allocator, const source_text *s, const token *t, fckc_size_t c)
+{
+	fck_assert(c && "We NEVER accept empty segments! >:(");
+
+	gen_token_segment *segment = (gen_token_segment *)kll_malloc(allocator, sizeof(*segment));
+	segment->count             = c;
+	segment->source            = s;
+	segment->tokens            = t;
+	segment->next              = NULL;
+	return segment;
+}
+
+// Splits a segment into two at specified position [0, at[ and [at, count]
+// In the usual case of iteration segments with an index, we then get two segments:
+// - Already iterated
+// - Not iterated yet
+// We can then simply re-use already iterated, but not iterated yet will stay in the stream...
+static inline gen_token_segment *gen_token_segment_split(kll_allocator *allocator, gen_token_segment *segment, fckc_size_t at)
+{
+	fck_assert(at <= segment->count);
+
+	const source_text *s = segment->source + at;
+	const token       *t = segment->tokens + at;
+	fckc_size_t        c = segment->count - at;
+	if (c)
+	{
+		gen_token_segment *split = gen_token_segment_alloc(allocator, s, t, c);
+		segment->count           = at;
+		split->next              = segment->next;
+		segment->next            = split;
+	}
+
+	// Ok, so c is 0, that means at is segment->count
+	// This means that we can happily return segment and write our junk to it and just do not make a copy allocation
+	// since there is nothing left
+	return segment;
+}
+
+static inline fckc_size_t gen_token_segment_offset(const gen_token_segment *segment, const token *tok)
+{
+	fck_assert(segment);
+
+	// I seriously, SERIOUSLY need to rethink this function...
+	if (tok == NULL)
+	{
+		// OHHH what could go wrong, fuck me
+		return segment->count;
+	}
+
+	const token *end = segment->tokens + segment->count;
+	fck_assert(tok < end && tok >= segment->tokens);
+	const fckc_size_t offset = to_size_t(tok - segment->tokens);
+	return offset;
+}
+
+static inline fckc_size_t gen_token_segment_distance(gen_token_segment *bs, const token *bt, gen_token_segment *es, const token *et)
+{
+	if (bs == es)
+	{
+		const fckc_size_t offset = gen_token_segment_offset(bs, bt);
+		const fckc_size_t delta  = gen_token_segment_offset(es, et) - offset;
+		return delta;
+	}
+	{
+		const fckc_size_t offset = gen_token_segment_offset(bs, bt);
+
+		// Let's start accumulating begin and end
+		fckc_size_t accumulator = (bs->count - offset) + gen_token_segment_offset(es, et);
+		// Now everything in between
+		for (gen_token_segment *current = bs->next; current && current != es; current = current->next)
+		{
+			accumulator = accumulator + current->count;
+		}
+		return accumulator;
+	}
+}
+
+static inline fckc_size_t gen_token_stream_v2_distance(gen_token_stream_v2 *stream, gen_token_segment *es, const token *et)
+{
+	fck_assert(stream->current);
+
+	if (stream->current == es)
+	{
+		// Relative offset
+		const fckc_size_t offset = to_size_t(et - stream->token);
+		return offset;
+	}
+	else
+	{
+		// Active segment only cares about the relative to the end count
+		const gen_token_segment *current = stream->current;
+		fckc_size_t              sum     = gen_token_segment_offset(current, stream->token);
+
+		for (current = current->next; current; current = current->next)
+		{
+			if (current == es)
+			{
+				const fckc_size_t offset = to_size_t(et - stream->current->tokens);
+				return sum + offset;
+			}
+			// All inactive segments add their whole count since we have not reach target segment yet
+			sum = sum + current->count;
+		}
+		return sum;
+	}
+}
+
+static inline int gen_token_stream_v2_find(const gen_token_stream_v2 *stream, token tok, gen_token_segment **segment, const token **token)
+{
+	gen_token_segment *current = stream->current;
+	if (current == NULL)
+	{
+		return 0;
+	}
+
+	{
+		const fckc_size_t offset = gen_token_segment_offset(current, stream->token);
+		fck_assert(offset <= current->count);
+		// TODO: Fix signature when done here and we remove the v1 junk
+		const fckc_size_t result = gen_find(current->tokens, current->count, offset, tok);
+		if (result)
+		{
+			const fckc_size_t at = result - 1;
+			*segment             = current;
+			*token               = current->tokens + at;
+			return 1;
+		}
+	}
+
+	for (current = current->next; current; current = current->next)
+	{
+		const fckc_size_t result = gen_find(current->tokens, current->count, 0, tok);
+		if (result)
+		{
+			const fckc_size_t at = result - 1;
+			*segment             = current;
+			*token               = current->tokens + at;
+			return 1;
+		}
+	}
+
+	return 0;
+}
+
+static inline void gen_token_stream_v2_push(gen_token_stream_v2 *stream, const source_text *s, const token *t, fckc_size_t c)
+{
+	if (c == 0)
+	{
+		// Maybe we can assert on it, we will see! But the stream SHALL NOT have 0 segments
+		return;
+	}
+	fck_assert(s);
+	fck_assert(t);
+
+	kll_allocator *allocator = kll_as_allocator(stream->allocator);
+	if (stream->current)
+	{
+		// split returns already visited up to position at
+		// We reuse that segment and push front to it :)
+		// We split on at + 1 since we are splitting on AT causing [0; at[ [at; count]
+		const fckc_size_t  at      = gen_token_segment_offset(stream->current, stream->token);
+		gen_token_segment *visited = gen_token_segment_split(allocator, stream->current, at + 1);
+		visited->source            = s;
+		visited->tokens            = t;
+		visited->count             = c;
+	}
+	else
+	{
+		gen_token_segment *segment = gen_token_segment_alloc(allocator, s, t, c);
+		stream->current = stream->first = segment;
+	}
+
+	//
+	// stream->previous_source = stream->source;
+	// stream->previous_token  = stream->token;
+	// stream->source = stream->current->source;
+	// stream->token  = stream->current->tokens;
+}
+
+static inline void gen_token_stream_v2_jump(gen_token_stream_v2 *stream, gen_token_segment *segment, const token *tok)
+{
+	stream->previous_source = stream->source;
+	stream->previous_token  = stream->token;
+
+	const fckc_size_t offset = gen_token_segment_offset(segment, tok);
+	stream->current          = segment;
+	stream->token            = tok;
+	stream->source           = segment->source + offset;
+}
+
+static inline int gen_token_stream_v2_peek_next(gen_token_stream_v2 *stream, const source_text **source, const token **tok)
+{
+	if (stream->current == NULL)
+	{
+		return 0;
+	}
+
+	// New segment got pushed but current is still on old one! :)
+	const token *end = stream->current->tokens + stream->current->count;
+	if (!(stream->token >= stream->current->tokens && stream->token < end))
+	{
+		if (source)
+		{
+			*source = stream->current->source;
+		}
+		if (tok)
+		{
+			*tok = stream->current->tokens;
+		}
+		return 1;
+	}
+
+	if (stream->token + 1 < end)
+	{
+		if (source)
+		{
+			*source = stream->source + 1;
+		}
+		if (tok)
+		{
+			*tok = stream->token + 1;
+		}
+		return 1;
+	}
+
+	if (stream->current->next == NULL)
+	{
+		return 0;
+	}
+
+	if (source)
+	{
+		*source = stream->current->next->source;
+	}
+
+	if (tok)
+	{
+		*tok = stream->current->next->tokens;
+	}
+	return 1;
+}
+
+static inline int gen_token_stream_v2_has(gen_token_stream_v2 *stream)
+{
+	if (stream->current == NULL)
+	{
+		return 0;
+	}
+	if (stream->token == NULL || stream->source == NULL)
+	{
+		return 0;
+	}
+	return 1;
+}
+
+static inline int gen_token_stream_v2_next(gen_token_stream_v2 *stream)
+{
+	if (stream->current == NULL)
+	{
+		fck_assert(stream->token == NULL && stream->source == NULL);
+		return 0;
+	}
+
+	stream->previous_source = stream->source;
+	stream->previous_token  = stream->token;
+
+	// This should implicitly be a null check too! :)
+	// CHUNKS CANNOT EVER BE NULL!!
+	if (!(stream->token >= stream->current->tokens && stream->token < stream->current->tokens + stream->current->count))
+	{
+		stream->token  = stream->current->tokens;
+		stream->source = stream->current->source;
+	}
+	else
+	{
+		const token *end = stream->current->tokens + stream->current->count;
+		stream->token    = stream->token + 1;
+		stream->source   = stream->source + 1;
+		if (stream->token == end)
+		{
+			gen_token_stream_v2_pop_front(stream);
+			if (stream->current == NULL)
+			{
+				return 0;
+			}
+			stream->token  = stream->current->tokens;
+			stream->source = stream->current->source;
+		}
+	}
+	return 1;
+}
+
+static inline void gen_token_stream_v2_goto(gen_token_stream_v2 *stream, token needle)
+{
+	gen_token_segment *segment;
+	const token       *target;
+	if (gen_token_stream_v2_find(stream, needle, &segment, &target))
+	{
+		gen_token_stream_v2_jump(stream, segment, target);
+	}
+}
+
+static inline gen_token_stream_v2 gen_token_stream_v2_create(gen_database *gendb, struct token_soa *soa)
+{
+	// Unsure for now what allocator to use...
+	gen_token_stream_v2 result = {.allocator = kll_as_allocator(gendb->lifetime)};
+
+	const source_text *source;
+	const token       *tokens;
+	const fckc_size_t  count = token_soa_split_const(soa, &source, &tokens);
+	gen_token_stream_v2_push(&result, source, tokens, count);
+	return result;
+}
+
+static inline gen_pp_op gen_parse_v2_preprocessor_definition(gen_parser_v2 *parser, gen_token_stream_v2 *stream)
+{
+	const int parens = token_is(*stream->token, token_category_punctuator_single, token_punctuator_single_lparen);
+	if (parens)
+	{
+		gen_token_stream_v2_next(stream);
+	}
+
+	// TODO: Deal with defined correctly
+	fck_assert(token_is(*stream->token, token_category_common, token_common_identifier));
+	const fckc_size_t result = gen_pp_define_v2_set_find(parser->pp.defines, *stream->source);
+
+	gen_pp_op left = gen_pp_op_create_signed_constant(stream->source, result ? 1 : 0);
+	gen_token_stream_v2_next(stream);
+
+	if (parens)
+	{
+		const int parens_closed = token_is(*stream->token, token_category_punctuator_single, token_punctuator_single_rparen);
+		gen_token_stream_v2_next(stream);
+		if (!parens_closed)
+		{
+			left = gen_pp_op_create_parsing_error(stream->source);
+		}
+	}
+	return left;
+}
+
+static inline void gen_parse_v2_preprocessor_include(gen_parser_v2 *parser, gen_token_stream_v2 *stream)
+{
+	fck_assert(token_is(*stream->token, token_category_preprocessor, token_preprocessor_include));
+	gen_token_stream_v2_next(stream);
+
+	fck_assert(token_is(*stream->token, token_category_preprocessor, token_preprocessor_header_name));
+
+	const source_text *source = stream->source;
+	const gen_entry   *header = gen_database_get(parser->gendb, source_text_get(source), source->len);
+	if (header)
+	{
+		const source_text *source;
+		const token       *tokens;
+		const fckc_size_t  count = token_soa_split_const(header->soa, &source, &tokens);
+
+		gen_token_stream_v2_push(stream, source, tokens, count);
+	}
+}
+static inline gen_pp_op gen_parse_v2_preprocessor_binary(gen_pp_op op, gen_pp_op lhs, gen_pp_op rhs)
 {
 	switch (op.type)
 	{
@@ -1110,15 +1272,15 @@ static inline gen_pp_op gen_pp_constant_evaluate_binary(gen_pp_op op, gen_pp_op 
 	}
 }
 
-static gen_pp_op gen_pp_constant_evaluate_logical_and(gen_pp *pp, gen_parse_view *it, gen_pp_op left, gen_eval_mode mode)
+static inline gen_pp_op gen_parse_v2_preprocessor_evaluate(gen_parser_v2 *p, gen_token_stream_v2 *s, int prec, gen_eval_mode mode);
+
+static gen_pp_op gen_parse_v2_preprocessor_logical_and(gen_parser_v2 *p, gen_token_stream_v2 *stream, gen_pp_op left, gen_eval_mode mode)
 {
 	const int precedence = gen_pp_op_precedence(gen_pp_op_logical_and);
 	const int is_true    = gen_pp_constant_as_boolean(left);
 	const int compute    = mode == gen_eval_compute && is_true;
 
-	gen_pp_op right = gen_pp_op_create_parsing_discarded(it->source);
-
-	*it = gen_pp_constant_evaluate(pp, *it, &right, precedence + 1, compute);
+	gen_pp_op right = gen_parse_v2_preprocessor_evaluate(p, stream, precedence, compute);
 	if (mode == gen_eval_compute)
 	{
 		const source_text source = source_text_from_literal("&&");
@@ -1127,15 +1289,13 @@ static gen_pp_op gen_pp_constant_evaluate_logical_and(gen_pp *pp, gen_parse_view
 	return left;
 }
 
-static gen_pp_op gen_pp_constant_evaluate_logical_or(gen_pp *pp, gen_parse_view *it, gen_pp_op left, gen_eval_mode mode)
+static gen_pp_op gen_parse_v2_preprocessor_logical_or(gen_parser_v2 *p, gen_token_stream_v2 *stream, gen_pp_op left, gen_eval_mode mode)
 {
-	const int precedence = gen_pp_op_precedence(gen_pp_op_logical_or) + 1;
+	const int precedence = gen_pp_op_precedence(gen_pp_op_logical_or);
 	const int is_true    = gen_pp_constant_as_boolean(left);
 	const int compute    = mode == gen_eval_compute && !is_true;
 
-	gen_pp_op right = gen_pp_op_create_parsing_discarded(it->source);
-
-	*it = gen_pp_constant_evaluate(pp, *it, &right, precedence + 1, compute);
+	gen_pp_op right = gen_parse_v2_preprocessor_evaluate(p, stream, precedence, compute);
 	if (mode == gen_eval_compute)
 	{
 		const source_text source = source_text_from_literal("||");
@@ -1144,530 +1304,918 @@ static gen_pp_op gen_pp_constant_evaluate_logical_or(gen_pp *pp, gen_parse_view 
 	return left;
 }
 
-static gen_pp_op gen_pp_constant_evaluate_ternary(gen_pp *pp, gen_parse_view *it, gen_pp_op condition, gen_eval_mode mode)
+static gen_pp_op gen_parse_v2_preprocessor_ternary(gen_parser_v2 *p, gen_token_stream_v2 *stream, gen_pp_op condition, gen_eval_mode mode)
 {
 	const int precedence = gen_pp_op_precedence(gen_pp_op_ternary);
 
 	const int is_true      = gen_pp_constant_as_boolean(condition);
 	const int compute_true = mode == gen_eval_compute && is_true;
 
-	gen_pp_op op_true = gen_pp_op_create_parsing_discarded(it->source);
+	gen_pp_op op_true = gen_parse_v2_preprocessor_evaluate(p, stream, precedence, compute_true);
 
-	*it = gen_pp_constant_evaluate(pp, *it, &op_true, precedence, compute_true);
-
-	if (!token_is(*it->token, token_category_punctuator_single, token_punctuator_single_colon))
+	if (!token_is(*stream->token, token_category_punctuator_single, token_punctuator_single_colon))
 	{
-		return gen_pp_op_create_parsing_error(it->source);
+		return gen_pp_op_create_parsing_error(stream->source);
 	}
 
-	*it = gen_view_advance(it, 1);
+	gen_token_stream_v2_next(stream);
 
 	const int compute_false = mode == gen_eval_compute && !is_true;
 
-	gen_pp_op op_false = gen_pp_op_create_parsing_discarded(it->source);
-
-	*it = gen_pp_constant_evaluate(pp, *it, &op_false, precedence, compute_false);
+	gen_pp_op op_false = gen_parse_v2_preprocessor_evaluate(p, stream, precedence, compute_false);
 	return is_true ? op_true : op_false;
 }
 
-static gen_parse_view gen_pp_constant_postfix(gen_pp *pp, gen_parse_view it, gen_pp_op *left, gen_pp_op infix, int prec, gen_eval_mode mode)
+static inline const gen_pp_define_v2 *gen_pp_definition_of(gen_parser_v2 *parser, source_text identifier)
 {
-	switch (infix.type)
+	const fckc_size_t result = gen_pp_define_v2_set_find(parser->pp.defines, identifier);
+	if (result)
 	{
-	case gen_pp_op_logical_or : *left = gen_pp_constant_evaluate_logical_or(pp, &it, *left, mode); break;
-	case gen_pp_op_logical_and: *left = gen_pp_constant_evaluate_logical_and(pp, &it, *left, mode); break;
-	case gen_pp_op_ternary    : *left = gen_pp_constant_evaluate_ternary(pp, &it, *left, mode); break;
-	default                   : {
-		// Postfix
-		gen_pp_op right;
-		it = gen_pp_constant_evaluate(pp, it, &right, prec + 1, mode);
-		if (mode)
-		{
-			*left = gen_pp_constant_evaluate_binary(infix, *left, right);
-		}
-		break;
+		const gen_pp_define_v2 *define = gen_pp_define_v2_set_get_at(parser->pp.defines, result - 1);
+		return define;
 	}
-	}
-	return it;
+	return NULL;
 }
 
-//__TIME__
-//__DATE__
-static gen_parse_view gen_pp_constant_infix(gen_pp *pp, gen_parse_view it, gen_pp_op *left, int prec, gen_eval_mode mode)
+// Idk if merge is good name
+static void gen_parse_v2_preprocessor_merge(gen_parser_v2 *parser, gen_token_stream_v2 *stream, source_text lhs, source_text rhs)
 {
-	while (gen_view_count(&it))
-	{
-		const source_text *raw = it.source;
-		const token       *tok = it.token;
-		if (token_is(*tok, token_category_punctuator_multi, token_punctuator_multi_hash_hash))
-		{
-			// SHOULD we ACTUALLY handle lhs and rhs? FUCK
-			// Confusing () are disallowed in macro expansion, so no starting a statement in arg a and ending in b
-		}
+	struct token_soa *soa = gen_tokenise_glue(parser->gendb->lifetime, lhs, rhs);
 
-		// Operation - Midfix hehehehe
-		const gen_pp_op infix           = gen_pp_op_create_op(raw, tok);
-		const int       next_precedence = gen_pp_op_precedence(infix.type);
-		if (next_precedence < prec)
-		{
-			break;
-		}
-		// We have our operator - Next for operand
-		it = gen_view_advance(&it, 1);
-		it = gen_pp_constant_postfix(pp, it, left, infix, next_precedence, mode);
-	}
-	return it;
+	const source_text *source;
+	const token       *tokens;
+	const fckc_size_t  count = token_soa_split_const(soa, &source, &tokens);
+	gen_token_stream_v2_push(stream, source, tokens, count);
 }
 
-static inline gen_parse_view gen_pp_constant_prefix(gen_pp *pp, gen_parse_view it, gen_pp_op *left, gen_eval_mode mode)
+static int gen_pp_condition_v2_function(gen_parser_v2 *parser, gen_token_stream_v2 *stream, const gen_pp_define_v2 *def, gen_eval_mode mode)
 {
-	*left = gen_pp_op_create_parsing_discarded(it.source);
-
-	if (token_is(*it.token, token_category_common, token_common_identifier))
+	if (!token_is(*stream->token, token_category_punctuator_single, token_punctuator_single_lparen))
 	{
-		if (!gen_pp_macro_prefix(pp, &it, left, mode))
-		{
-			// Well, can we crash if we have an identifier but not a macro?
-			// I think yes. Yes, that should be ok
-			*left = gen_pp_op_create_parsing_error(it.source);
-		}
-		return it;
+		return 0;
 	}
-	if (token_of(*it.token, token_category_constant))
+	// gen_token_stream_peek_token_next(strean, )
+	if (!gen_token_stream_v2_next(stream))
+	{
+		return 0;
+	}
+
+	const fckc_size_t parameter_count = fck_dynarr_count(def->parameters);
+
+	kll_allocator        *temp      = kll_as_allocator(parser->gendb->temp);
+	gen_pp_define_v2_set *arguments = gen_pp_define_v2_set_alloc(temp, parameter_count * 2);
+
+	{
+		fckc_size_t parameter_index = 0;
+
+		gen_token_segment *bs = stream->current;
+		const token       *bt = stream->token;
+
+		gen_token_segment *es = NULL;
+		const token       *et = NULL;
+
+		int depth = 0;
+		while (gen_token_stream_v2_has(stream))
+		{
+			const token *current = stream->token;
+			if (token_of(*current, token_category_punctuator_single))
+			{
+				switch (current->type)
+				{
+				case token_punctuator_single_lparen: depth = depth + 1; break;
+				case token_punctuator_single_rparen:
+					if (depth == 0)
+					{
+						es = stream->current;
+						et = stream->token;
+					}
+					depth = depth - 1;
+					break;
+				// case token_punctuator_single_rparen: end = depth-- == 0 ? gen_token_stream_current(stream) : invalid; break;
+				case token_punctuator_single_comma:
+					if (depth == 0)
+					{
+						es = stream->current;
+						et = stream->token;
+					}
+					break;
+				default: break;
+				}
+			}
+
+			// Fix up the flow a little
+			if (!(token_is(*current, token_category_punctuator_single, token_punctuator_single_rparen) && depth < 0))
+			{
+				gen_token_stream_v2_next(stream);
+			}
+
+			if (mode == gen_eval_compute && es != NULL && et != NULL)
+			{
+				if (parameter_index >= parameter_count - 1 && depth >= 0)
+				{
+					continue;
+				}
+				const gen_pp_parameter *parameter = def->parameters + fck_min(parameter_count - 1, parameter_index);
+
+				const fckc_size_t count = gen_token_segment_distance(bs, bt, es, et);
+				struct token_soa *soa   = token_soa_new(temp, count * 2);
+
+				if (bs == es)
+				{
+					// This is probably happening 100% of the times
+					const fckc_size_t offset = gen_token_segment_offset(bs, bt);
+					token_soa_add_range(temp, &soa, bs->source + offset, bt, count);
+				}
+				else
+				{
+					// I actually have zero clue how to test this LOL
+					// Seriously... Is that even possible
+					{
+						const fckc_size_t offset = gen_token_segment_offset(bs, bt);
+						const fckc_size_t c      = bs->count - offset;
+						token_soa_add_range(temp, &soa, bs->source + offset, bt, c);
+					}
+
+					for (gen_token_segment *current = bs->next; current != es; current = current->next)
+					{
+						token_soa_add_range(temp, &soa, current->source, current->tokens, current->count);
+					}
+
+					{
+						const fckc_size_t offset = gen_token_segment_offset(es, et);
+						token_soa_add_range(temp, &soa, es->source, es->tokens, offset);
+					}
+				}
+
+				gen_pp_define_v2 *arg = gen_pp_define_v2_set_add(&arguments, parameter->source);
+				arg->parameters       = NULL;
+
+				arg->replacement.count = token_soa_split_const(soa, &arg->replacement.source, &arg->replacement.tokens);
+
+				bs = stream->current;
+				bt = stream->token;
+
+				es = NULL;
+				et = NULL;
+
+				parameter_index = parameter_index + 1;
+			}
+
+			if (depth < 0)
+			{
+				break;
+			}
+		}
+
+		if (depth >= 0)
+		{
+			// TODO: Report
+			return 0;
+		}
+	}
+
+	{
+		kll_allocator *allocator = kll_as_allocator(parser->gendb->lifetime);
+
+		const fckc_size_t attempted_count = def->replacement.count + arguments->capacity;
+		struct token_soa *replacement     = token_soa_new(allocator, attempted_count);
+
+		// Hm... I think we can vectorise this!
+		for (fckc_size_t index = 0; index < def->replacement.count; index = index + 1)
+		{
+			const token       *tok    = def->replacement.tokens + index;
+			const source_text *source = def->replacement.source + index;
+			if (token_is(*tok, token_category_common, token_common_identifier))
+			{
+				const fckc_size_t result = gen_pp_define_v2_set_find(arguments, *source);
+				if (result)
+				{
+					const gen_pp_define_v2 *target = gen_pp_define_v2_set_get_at(arguments, result - 1);
+
+					const source_text *s = target->replacement.source;
+					const token       *t = target->replacement.tokens;
+					const fckc_size_t  c = target->replacement.count;
+
+					token_soa_add_range(allocator, &replacement, s, t, c);
+				}
+			}
+			else
+			{
+				token_soa_add(allocator, &replacement, source, tok);
+			}
+		}
+		{
+			const source_text *s;
+			const token       *t;
+			const fckc_size_t  c = token_soa_split_const(replacement, &s, &t);
+			gen_token_stream_v2_push(stream, s, t, c);
+			if (!gen_token_stream_v2_next(stream))
+			{
+				return 0;
+			}
+		}
+	}
+
+	return 1;
+}
+
+static int gen_pp_condition_v2_expand(gen_parser_v2 *parser, gen_token_stream_v2 *stream, const gen_pp_define_v2 *def, gen_eval_mode mode)
+{
+	if (def->parameters == NULL)
+	{
+		// Get rid off the macro-usage
+		gen_token_stream_v2_push(stream, def->replacement.source, def->replacement.tokens, def->replacement.count);
+		if (!gen_token_stream_v2_next(stream))
+		{
+			return 0;
+		}
+	}
+	else
+	{
+		gen_token_stream_v2_next(stream);
+		if (!gen_pp_condition_v2_function(parser, stream, def, mode))
+		{
+			return 0;
+		}
+	}
+	return 1;
+}
+
+static int gen_pp_condition_v2_concat(gen_parser_v2 *parser, gen_token_stream_v2 *stream, gen_pp_op *left, gen_eval_mode mode)
+{
+	const token *next;
+	if (!gen_token_stream_v2_peek_next(stream, NULL, &next))
+	{
+		*left = gen_pp_op_create_parsing_error(stream->source);
+		return 0;
+	}
+
+	if (token_is(*next, token_category_punctuator_multi, token_punctuator_multi_hash_hash))
+	{
+		gen_token_stream_v2_next(stream);
+		const source_text *lhs = stream->previous_source;
+		if (gen_token_stream_v2_next(stream))
+		{
+			const source_text *rhs = stream->source;
+
+			gen_parse_v2_preprocessor_merge(parser, stream, *lhs, *rhs);
+			gen_token_stream_v2_next(stream);
+			return 1;
+		}
+		*left = gen_pp_op_create_parsing_error(stream->source);
+		return 1;
+	}
+	return 0;
+}
+
+static inline gen_pp_op gen_pp_condition_v2_prefix(gen_parser_v2 *parser, gen_token_stream_v2 *stream, gen_eval_mode mode)
+{
+	gen_pp_op left = gen_pp_op_create_parsing_discarded(stream->source);
+
+	{
+		// Let's just peek ;)
+		const token *next;
+		if (!gen_token_stream_v2_peek_next(stream, NULL, &next))
+		{
+			left = gen_pp_op_create_parsing_error(stream->source);
+			return left;
+		}
+
+		if (gen_pp_condition_v2_concat(parser, stream, &left, mode))
+		{
+			left = gen_pp_condition_v2_prefix(parser, stream, mode);
+			return left;
+		}
+	}
+
+	if (token_is(*stream->token, token_category_common, token_common_identifier))
+	{
+		// I Think. this is a-la standard...
+		left = gen_pp_op_create_signed_constant(stream->source, 0LL);
+
+		const gen_pp_define_v2 *define = gen_pp_definition_of(parser, *stream->source);
+
+		// If not defined, we use the constant 0, because it's C, lol
+		if (define)
+		{
+			if (define->replacement.count == 0)
+			{
+				// If macro is just defined and nothing comes out of it, well, same shit...
+				// This is VERY MUCH a real FUCKING edge case
+				return left;
+			}
+
+			if (!gen_pp_condition_v2_expand(parser, stream, define, mode))
+			{
+				left = gen_pp_op_create_parsing_error(stream->source);
+				return left;
+			}
+			left = gen_pp_condition_v2_prefix(parser, stream, mode);
+			return left;
+		}
+		return left;
+	}
+	if (token_is(*stream->token, token_category_preprocessor, token_preprocessor_defined))
+	{
+		gen_token_stream_v2_next(stream);
+		left = gen_parse_v2_preprocessor_definition(parser, stream);
+		return left;
+	}
+	if (token_of(*stream->token, token_category_constant))
 	{
 		if (mode == gen_eval_compute)
 		{
-			if (it.token->type == token_constant_integer)
+			if (stream->token->type == token_constant_integer)
 			{
-				*left = gen_pp_op_parse_from_integer(it.source);
-				return gen_view_advance(&it, 1);
+				left = gen_pp_op_parse_from_integer(stream->source);
+				return left;
 			}
-			if (it.token->type == token_constant_char)
+			if (stream->token->type == token_constant_char)
 			{
-				*left = gen_pp_op_parse_from_char_literal(it.source);
-				return gen_view_advance(&it, 1);
+				left = gen_pp_op_parse_from_char_literal(stream->source);
+				return left;
 			}
-			*left = gen_pp_op_create_parsing_error(it.source);
+			left = gen_pp_op_create_parsing_error(stream->source);
 		}
-		return gen_view_advance(&it, 1);
+		return left;
 	}
 
-	if (token_of(*it.token, token_category_punctuator_single))
+	if (token_of(*stream->token, token_category_punctuator_single))
 	{
-		switch (it.token->type)
+		switch (stream->token->type)
 		{
 		default                             : break;
 		case token_punctuator_single_plus   :
 		case token_punctuator_single_minus  :
 		case token_punctuator_single_tilde  :
 		case token_punctuator_single_exclaim: {
-			const token_punctuator_single_type type = it.token->type;
+			const token_punctuator_single_type type = stream->token->type;
 
 			// 1. Advance, since we now know what we are
-			it = gen_view_advance(&it, 1);
+			gen_token_stream_v2_next(stream);
 			// 2. Compute the next prefix
-			it = gen_pp_constant_prefix(pp, it, left, mode);
+			left = gen_pp_condition_v2_prefix(parser, stream, mode);
 			// 3. Process the unary
 			if (mode == gen_eval_compute)
 			{
-				*left = gen_pp_constant_evaluate_unary(*left, type);
+				left = gen_pp_constant_evaluate_unary(left, type);
 			}
 			// No need to advance-return, we get it from step 2
-			return it;
+			return left;
 		}
 		case token_punctuator_single_lparen:
-			it = gen_view_advance(&it, 1);
-			it = gen_pp_constant_evaluate(pp, it, left, 0, mode);
+			gen_token_stream_v2_next(stream);
+			left = gen_parse_v2_preprocessor_evaluate(parser, stream, 0, mode);
 			// Do we want to crash or do we prefer just "trying" our best
-			fck_assert(token_is(*it.token, token_category_punctuator_single, token_punctuator_single_rparen));
-			it = gen_view_advance(&it, 1);
-			return it;
+			fck_assert(token_is(*stream->token, token_category_punctuator_single, token_punctuator_single_rparen));
+			return left;
 			break;
 		}
 	}
-	*left = gen_pp_op_create_parsing_error(it.source);
-	return gen_view_advance(&it, 1);
+	// Unsure why I wpould need to do next on error-ing..., so I am not doing it for now
+	left = gen_pp_op_create_parsing_error(stream->source);
+	return left;
 }
 
-static gen_parse_view gen_pp_constant_evaluate(gen_pp *pp, gen_parse_view it, gen_pp_op *op, int prec, gen_eval_mode mode)
+static void gen_pp_condition_v2_infix(gen_parser_v2 *parser, gen_token_stream_v2 *stream, gen_pp_op *left, int prec, gen_eval_mode mode)
 {
-	gen_pp_op left;
-	it  = gen_pp_constant_prefix(pp, it, &left, mode);
-	// We collapse the whole infix + postfix evaluation INTO left
-	it  = gen_pp_constant_infix(pp, it, &left, prec, mode);
-	*op = left;
-	return it;
-}
-
-static inline gen_parse_view gen_pp_constant_expression(gen_parser *parser, gen_parse_view it)
-{
-	it = gen_view_advance(&it, 1);
-	fck_assert(token_is(*it.token, token_category_common, token_common_identifier));
-
-	return it;
-}
-
-static inline gen_parse_view gen_skip_pp_block(gen_parser *parser, gen_parse_view it)
-{
-	const fckc_size_t step  = sizeof(fckc_i128) / sizeof(token);
-	const fckc_size_t slack = it.count % step;
-	const fckc_size_t simd  = it.count - slack;
-
-	// WE ENTER when we know we are at 1!
-	int depth = 0;
-
-	const fckc_i128 mif     = gen_pp_simd_mask(token_preprocessor_if);
-	const fckc_i128 mifdef  = gen_pp_simd_mask(token_preprocessor_ifdef);
-	const fckc_i128 mifndef = gen_pp_simd_mask(token_preprocessor_ifndef);
-
-	const fckc_i128 melif     = gen_pp_simd_mask(token_preprocessor_elif);
-	const fckc_i128 melifdef  = gen_pp_simd_mask(token_preprocessor_elifdef);
-	const fckc_i128 melifndef = gen_pp_simd_mask(token_preprocessor_elifndef);
-	const fckc_i128 melse     = gen_pp_simd_mask(token_preprocessor_else);
-
-	const fckc_i128 mendif = gen_pp_simd_mask(token_preprocessor_endif);
-
-	for (fckc_size_t index = 0; index < simd; index = index + step)
+	while (gen_token_stream_v2_has(stream))
 	{
-		const token    *current = it.token + index;
-		const fckc_i128 tokens  = fck_simd_i128_loadu(current);
+		if (token_is(*stream->token, token_category_common, token_common_identifier))
+		{
+			const gen_pp_define_v2 *define = gen_pp_definition_of(parser, *stream->source);
+			if (define)
+			{
+				if (!gen_pp_condition_v2_expand(parser, stream, define, mode))
+				{
+					*left = gen_pp_op_create_parsing_error(stream->source);
+				}
+				continue;
+			}
 
-		fckc_i128 inc = fck_simd_i128_cmpeq_i8(tokens, mif);
-		inc           = fck_simd_i128_or(inc, fck_simd_i128_cmpeq_i8(tokens, mifdef));
-		inc           = fck_simd_i128_or(inc, fck_simd_i128_cmpeq_i8(tokens, mifndef));
+			if (gen_pp_condition_v2_concat(parser, stream, left, mode))
+			{
+				continue;
+			}
 
-		fckc_i128 branch = fck_simd_i128_cmpeq_i8(tokens, melif);
-		branch           = fck_simd_i128_or(branch, fck_simd_i128_cmpeq_i8(tokens, melifdef));
-		branch           = fck_simd_i128_or(branch, fck_simd_i128_cmpeq_i8(tokens, melifndef));
-		branch           = fck_simd_i128_or(branch, fck_simd_i128_cmpeq_i8(tokens, melse));
+			// WAIT. WHAT ABOUT CASTS? (int)(SOME_NUMBER)
+			// In this paticular - Let's get to it when it happens
+			// I think we can only "cast" with the STDINT constant utility
+			*left = gen_pp_op_create_parsing_error(stream->source);
+			break;
+		}
 
-		const fckc_i128 dec = fck_simd_i128_cmpeq_i8(tokens, mendif);
+		if (gen_pp_condition_v2_concat(parser, stream, left, mode))
+		{
+			continue;
+		}
 
-		const fckc_i128 any = fck_simd_i128_or(fck_simd_i128_or(inc, dec), branch);
+		fck_assert(!token_is(*stream->token, token_category_punctuator_multi, token_punctuator_multi_hash_hash));
+
+		// Operation - Midfix hehehehe
+		const gen_pp_op infix           = gen_pp_op_create_op(stream->source, stream->token);
+		const int       next_precedence = gen_pp_op_precedence(infix.type);
+		if (next_precedence < prec)
+		{
+			break;
+		}
+
+		if (!gen_token_stream_v2_next(stream))
+		{
+			*left = gen_pp_op_create_parsing_error(stream->source);
+			break;
+		}
+
+		// We have our operator - Next for operand
+		switch (infix.type)
+		{
+		case gen_pp_op_logical_or : *left = gen_parse_v2_preprocessor_logical_or(parser, stream, *left, mode); break;
+		case gen_pp_op_logical_and: *left = gen_parse_v2_preprocessor_logical_and(parser, stream, *left, mode); break;
+		case gen_pp_op_ternary    : *left = gen_parse_v2_preprocessor_ternary(parser, stream, *left, mode); break;
+		default                   : {
+			// Postfix
+			const gen_pp_op right = gen_parse_v2_preprocessor_evaluate(parser, stream, next_precedence, mode);
+			if (mode)
+			{
+				const gen_pp_op result = gen_parse_v2_preprocessor_binary(infix, *left, right);
+				*left                  = result;
+			}
+			break;
+		}
+		}
+	}
+}
+
+static inline gen_pp_op gen_parse_v2_preprocessor_evaluate(gen_parser_v2 *parser, gen_token_stream_v2 *stream, int prec, gen_eval_mode mode)
+{
+	gen_pp_op left = gen_pp_condition_v2_prefix(parser, stream, mode);
+	// We collapse the whole infix + postfix evaluation INTO left
+	gen_token_stream_v2_next(stream);
+	gen_pp_condition_v2_infix(parser, stream, &left, prec, mode);
+	return left;
+}
+
+typedef struct gen_token_stream_v2_pp_block_state
+{
+	// Trying something out here with const members...
+	const fckc_size_t step;
+
+	// WE ENTER when we know we are WITHIN AT LEAST ONE SCOPE!
+	int depth;
+
+	const fckc_i128 mif;
+	const fckc_i128 mifdef;
+	const fckc_i128 mifndef;
+
+	const fckc_i128 melif;
+	const fckc_i128 melifdef;
+	const fckc_i128 melifndef;
+	const fckc_i128 melse;
+
+	const fckc_i128 mendif;
+} gen_token_stream_v2_pp_block_state;
+
+static inline int gen_token_stream_v2_skip_pp_block_current(gen_token_stream_v2_pp_block_state *state, gen_token_stream_v2 *stream)
+{
+	gen_token_segment *segment = stream->current;
+	const token       *current = stream->token;
+
+	const fckc_size_t offset   = gen_token_segment_offset(segment, current);
+	const fckc_size_t rest     = segment->count - offset;
+	const fckc_size_t slack    = rest % state->step;
+	const fckc_size_t simd     = rest - slack;
+	const token      *simd_end = current + simd;
+
+	for (; current < simd_end; current = current + state->step)
+	{
+		const fckc_i128 tokens = fck_simd_i128_loadu(current);
+
+		fckc_i128 inc = fck_simd_i128_cmpeq_i8(tokens, state->mif);
+		inc           = fck_simd_i128_or(inc, fck_simd_i128_cmpeq_i8(tokens, state->mifdef));
+		inc           = fck_simd_i128_or(inc, fck_simd_i128_cmpeq_i8(tokens, state->mifndef));
+
+		fckc_i128 branch = fck_simd_i128_cmpeq_i8(tokens, state->melif);
+		branch           = fck_simd_i128_or(branch, fck_simd_i128_cmpeq_i8(tokens, state->melifdef));
+		branch           = fck_simd_i128_or(branch, fck_simd_i128_cmpeq_i8(tokens, state->melifndef));
+		branch           = fck_simd_i128_or(branch, fck_simd_i128_cmpeq_i8(tokens, state->melse));
+
+		const fckc_i128 dec = fck_simd_i128_cmpeq_i8(tokens, state->mendif);
 
 		const fckc_u16 increments = to_u16(fck_simd_i128_movemask_i8(inc));
 		const fckc_u16 decrements = to_u16(fck_simd_i128_movemask_i8(dec));
-		const fckc_u16 branches   = to_u16(fck_simd_i128_movemask_i8(branch));
 
 		fckc_u16 terminates = to_u16(fck_simd_i128_movemask_i8(fck_simd_i128_or(dec, branch)));
 		while (terminates)
 		{
 			const int      at          = fck_lszcnt_u32(terminates);
 			const fckc_u16 smear       = to_u16((1u << at) - 1u);
-			const int      speculation = depth + fck_popcnt_u32(increments & smear) - fck_popcnt_u32(decrements & smear);
+			const int      speculation = state->depth + fck_popcnt_u32(increments & smear) - fck_popcnt_u32(decrements & smear);
 
 			if (speculation == 0)
 			{
-				it = gen_view_advance(&it, index + at);
-				gen_parser_commit_view(parser, &it);
-				return it;
+				// JUMPING ON that thing...
+				gen_token_stream_v2_jump(stream, segment, current + at);
+				// we should be done! :)
+				return 1;
 			}
 
 			terminates = terminates & (terminates - 1u);
 		}
-		depth = depth + fck_popcnt_u32(increments) - fck_popcnt_u32(decrements);
+		state->depth = state->depth + fck_popcnt_u32(increments) - fck_popcnt_u32(decrements);
 	}
 
-	while (gen_view_count(&it))
+	// Instead of this and the for-loop shit of pivot, it should be nicer to iteratae in x16
+	// groups and memcpy them into a temp array
 	{
-		if (it.token->category == token_category_preprocessor)
+		for (fckc_size_t index = 0; index < slack; index = index + 1)
 		{
-			switch (it.token->type)
+			const token *tok = current + index;
+			if (tok->category == token_category_preprocessor)
 			{
-			default                       : break;
-			case token_preprocessor_if    :
-			case token_preprocessor_ifdef :
-			case token_preprocessor_ifndef: depth = depth + 1; break;
-
-			case token_preprocessor_elif:
-			case token_preprocessor_elifdef:
-			case token_preprocessor_elifndef:
-			case token_preprocessor_else:
-				if (depth == 0)
+				switch (tok->type)
 				{
-					// We are back on the same level - Time to go into the other branches! :)
-					gen_parser_commit_view(parser, &it);
-					return it;
-				}
-				break;
+				default                       : break;
+				case token_preprocessor_if    :
+				case token_preprocessor_ifdef :
+				case token_preprocessor_ifndef: state->depth = state->depth + 1; break;
 
-			case token_preprocessor_endif:
-				depth = depth - 1;
-				if (depth < 0)
-				{
-					// We literally broke out into negative space!
-					gen_parser_commit_view(parser, &it);
-					return it;
+				case token_preprocessor_elif:
+				case token_preprocessor_elifdef:
+				case token_preprocessor_elifndef:
+				case token_preprocessor_else:
+					if (state->depth == 0)
+					{
+						gen_token_stream_v2_jump(stream, segment, tok);
+						// We are back on the same level - Time to go into the other branches! :)
+						return 1;
+					}
+					break;
+
+				case token_preprocessor_endif:
+					state->depth = state->depth - 1;
+					if (state->depth < 0)
+					{
+						gen_token_stream_v2_jump(stream, segment, tok);
+						// We literally broke out into negative space!
+						return 1;
+					}
+					break;
 				}
-				break;
 			}
 		}
-		it = gen_view_advance(&it, 1);
+	}
+	return 0;
+}
+
+static inline fckc_i128 gen_pp_simd_mask(token_preprocessor_type type)
+{
+	const token tok = make_token(token_category_preprocessor, type);
+
+	fckc_u8 value;
+	memcpy(&value, &tok, sizeof(tok));
+
+	const fckc_i128 mask = fck_simd_i128_set1_i8(value);
+	return mask;
+}
+
+static inline void gen_token_stream_v2_skip_pp_block(gen_token_stream_v2 *stream)
+{
+	// TODO: This shit needs some testing cross segment...
+	gen_token_stream_v2_pp_block_state state = {
+		.step      = sizeof(fckc_i128) / sizeof(token),
+		.mif       = gen_pp_simd_mask(token_preprocessor_if),
+		.mifdef    = gen_pp_simd_mask(token_preprocessor_ifdef),
+		.mifndef   = gen_pp_simd_mask(token_preprocessor_ifndef),
+		.melif     = gen_pp_simd_mask(token_preprocessor_elif),
+		.melifdef  = gen_pp_simd_mask(token_preprocessor_elifdef),
+		.melifndef = gen_pp_simd_mask(token_preprocessor_elifndef),
+		.melse     = gen_pp_simd_mask(token_preprocessor_else),
+		.mendif    = gen_pp_simd_mask(token_preprocessor_endif),
+	};
+
+	while (stream->current)
+	{
+		if (gen_token_stream_v2_skip_pp_block_current(&state, stream))
+		{
+			break;
+		}
+	}
+}
+
+static inline int gen_parse_v2_preprocessor_conditional_statement(gen_parser_v2 *parser, gen_token_stream_v2 *stream)
+{
+	gen_token_stream_v2_next(stream);
+
+	const gen_pp_op result = gen_parse_v2_preprocessor_evaluate(parser, stream, 0, gen_eval_compute);
+	if (!gen_pp_eval_stack_push(&parser->pp.evals, gen_pp_constant_as_boolean(result)))
+	{
+		gen_token_stream_v2_skip_pp_block(stream);
+		return 1;
+	}
+	return 0;
+}
+
+static inline void gen_parse_v2_preprocessor_endif(gen_parser_v2 *parser, gen_token_stream_v2 *stream)
+{
+	fck_assert(token_is(*stream->token, token_category_preprocessor, token_preprocessor_endif));
+	gen_pp_eval_stack_pop(&parser->pp.evals);
+}
+
+static inline int gen_parse_v2_preprocessor_else(gen_parser_v2 *parser, gen_token_stream_v2 *stream)
+{
+	fck_assert(token_is(*stream->token, token_category_preprocessor, token_preprocessor_else));
+	if (gen_pp_eval_stack_peek(&parser->pp.evals))
+	{
+		gen_token_stream_v2_skip_pp_block(stream);
+		return 1;
+	}
+	return 0;
+}
+
+static inline int gen_parse_v2_preprocessor_elif(gen_parser_v2 *parser, gen_token_stream_v2 *stream)
+{
+	fck_assert(token_is(*stream->token, token_category_preprocessor, token_preprocessor_elif));
+	if (gen_pp_eval_stack_peek(&parser->pp.evals))
+	{
+		gen_token_stream_v2_skip_pp_block(stream);
+		return 1;
+	}
+	return gen_parse_v2_preprocessor_conditional_statement(parser, stream);
+}
+
+static inline int gen_parse_v2_preprocessor_if(gen_parser_v2 *parser, gen_token_stream_v2 *stream)
+{
+	fck_assert(token_is(*stream->token, token_category_preprocessor, token_preprocessor_if));
+	return gen_parse_v2_preprocessor_conditional_statement(parser, stream);
+}
+
+static inline int gen_parse_v2_preprocessor_ifdef(gen_parser_v2 *parser, gen_token_stream_v2 *stream)
+{
+	fck_assert(token_is(*stream->token, token_category_preprocessor, token_preprocessor_ifdef));
+	gen_token_stream_v2_next(stream);
+	const gen_pp_op result = gen_parse_v2_preprocessor_definition(parser, stream);
+	if (!gen_pp_eval_stack_push(&parser->pp.evals, gen_pp_constant_as_boolean(result)))
+	{
+		gen_token_stream_v2_skip_pp_block(stream);
+		return 1;
+	}
+	return 0;
+}
+static inline int gen_parse_v2_preprocessor_ifndef(gen_parser_v2 *parser, gen_token_stream_v2 *stream)
+{
+	fck_assert(token_is(*stream->token, token_category_preprocessor, token_preprocessor_ifndef));
+	gen_token_stream_v2_next(stream);
+	const gen_pp_op result = gen_parse_v2_preprocessor_definition(parser, stream);
+	if (!gen_pp_eval_stack_push(&parser->pp.evals, !gen_pp_constant_as_boolean(result)))
+	{
+		gen_token_stream_v2_skip_pp_block(stream);
+		return 1;
+	}
+	return 0;
+}
+
+static inline void gen_parse_v2_preprocessor_parameter_list(kll_allocator *a, gen_token_stream_v2 *s, gen_pp_parameter **o)
+{
+	const token rparen = make_token(token_category_punctuator_single, token_punctuator_single_rparen);
+	if (token_is_not(*s->token, token_category_punctuator_single, token_punctuator_single_lparen))
+	{
+		return;
 	}
 
-	return it;
+	// Just in case
+	*o = NULL;
+
+	// 2,	3,		5,			7
+	// 0,	1,		2,			3
+	// ()	(...)	(x, y)		(x, y, z)
+	// There is a mathematical formula for this!
+	// (x - 1) / 2
+	gen_token_segment *segment;
+	const token       *end;
+	if (gen_token_stream_v2_find(s, rparen, &segment, &end))
+	{
+		const fckc_size_t count = gen_token_stream_v2_distance(s, segment, end);
+
+		*o = fck_dynarr_new(gen_pp_parameter, a, count);
+
+		while (gen_token_stream_v2_next(s))
+		{
+			if (s->current == segment && s->token == end)
+			{
+				// Right paren, baby. We need to skip it
+				gen_token_stream_v2_next(s);
+				break;
+			}
+			if (token_is(*s->token, token_category_common, token_common_identifier))
+			{
+				const gen_pp_parameter parameter = {.source = *s->source, .token = *s->token};
+				fck_dynarr_add(*o, parameter);
+			}
+			else if (token_is(*s->token, token_category_punctuator_multi, token_punctuator_multi_ellipsis))
+			{
+				const source_text source = source_text_from_literal("__VA_ARGS__");
+				const token       tok    = make_token(token_category_preprocessor, token_preprocessor_va_args);
+
+				const gen_pp_parameter parameter = {.source = source, .token = tok};
+				fck_dynarr_add(*o, parameter);
+			}
+			// else if (token_is(*s->token, token_category_punctuator_single, token_punctuator_single_comma) ||
+			//          token_is(*s->token, token_category_punctuator_single, token_punctuator_single_rparen))
+			//{
+			//	// Implicitly around, we just ignore it and assume that is the case!
+			// }
+		}
+	}
 }
 
-static inline gen_parse_view gen_undef(gen_parser *parser, gen_parse_view it)
+static inline void gen_parse_v2_preprocessor_define(gen_parser_v2 *parser, gen_token_stream_v2 *stream)
 {
-	fck_assert(token_is(*it.token, token_category_preprocessor, token_preprocessor_undef));
-	it = gen_view_advance(&it, 1);
+	fck_assert(token_is(*stream->token, token_category_preprocessor, token_preprocessor_define));
+	gen_token_stream_v2_next(stream);
 
-	fck_assert(token_is(*it.token, token_category_common, token_common_identifier));
-	const source_text identifier = *it.source;
-
-	const fckc_u64 hash = gen_pp_define_hash_by_name(&identifier);
-	fck_set_remove(parser->pp.defines, hash);
-
-	it = gen_view_advance(&it, gen_newline(&it));
-	fck_assert(token_is(*it.token, token_category_punctuator_single, token_punctuator_single_newline));
-
-	gen_parser_commit_view(parser, &it);
-	return it;
-}
-
-static inline gen_parse_view gen_define(gen_parser *parser, gen_parse_view it)
-{
-	fck_assert(token_is(*it.token, token_category_preprocessor, token_preprocessor_define));
-	it = gen_view_advance(&it, 1);
-
-	fck_assert(token_is(*it.token, token_category_common, token_common_identifier));
-	const source_text identifier = *it.source;
-	it                           = gen_view_advance(&it, 1);
+	fck_assert(token_is(*stream->token, token_category_common, token_common_identifier));
+	const source_text identifier = *stream->source;
+	gen_token_stream_v2_next(stream);
 
 	gen_pp_parameter *parameters = NULL;
 	kll_allocator    *allocator  = kll_as_allocator(parser->gendb->lifetime);
 
-	it = gen_define_parameter_list(allocator, it, &parameters);
+	os->io->log("DEFINE: %.*s", to_int(identifier.len), source_text_get(&identifier));
 
-	const fckc_size_t    newline     = gen_newline(&it);
-	const gen_parse_view replacement = gen_view_slice(&it, 0, newline);
+	gen_parse_v2_preprocessor_parameter_list(allocator, stream, &parameters);
 
-	// [it, newline] should be the "definition" of that define
-	const gen_pp_define define = {
-		.identifier  = identifier,
-		.parameters  = parameters,
-		.replacement = replacement,
-	};
-
-	gen_pp_define_add(&parser->pp, &define);
-
-	it = gen_view_advance(&it, newline);
-	gen_parser_commit_view(parser, &it);
-	return it;
-}
-
-static void gen_parser_run(gen_parser *parser);
-
-static inline gen_parse_view gen_include(gen_parser *parser, gen_parse_view it)
-{
-	fck_assert(token_is(*it.token, token_category_preprocessor, token_preprocessor_include));
-	it = gen_view_advance(&it, 1);
-
-	fck_assert(token_is(*it.token, token_category_preprocessor, token_preprocessor_header_name));
-
-	const source_text *source = it.source;
-	const gen_entry   *header = gen_database_get(parser->gendb, source_text_get(source), source->len);
-	if (header)
+	// Setup replacement list...
+	gen_token_segment *bs = stream->current;
+	const token       *bt = stream->token;
+	if (bs && bt)
 	{
-		// If not this branch... URGH, SYYYYSTEM headers
-		// Ok so... we will have a symbol table
-		// We can CRC the symbol table and re-use header permutations
-		// That would be incredible smart, wouldn't it?
-		gen_parser header_parser = {
-			.gendb      = parser->gendb,
-			.soa        = header->soa,
-			.cursor     = 0,
-			.begin      = 0,
-			.pp.defines = parser->pp.defines, // I think we should maintain our own...
-			.end        = token_soa_count(header->soa),
-		};
-		gen_parser_run(&header_parser);
-	}
+		const token newline = make_token(token_category_punctuator_single, token_punctuator_single_newline);
 
-	it = gen_view_advance(&it, gen_newline(&it));
-	gen_parser_commit_view(parser, &it);
-	return it;
-}
+		gen_token_segment *es = stream->current;
+		const token       *et = stream->token;
+		if (!gen_token_stream_v2_find(stream, newline, &es, &et))
+		{
+			// Maybe error... Later
+			// Though, interestingly enough, we can handle it by treating the REST as the end
+			// Let's just pray we can ingore it
+			return;
+		}
 
-static inline void gen_parse_preprocessor(gen_parser *parser)
-{
-	// NOTE: Most, if not all, directives END on newline!!
-	gen_parse_view view = gen_view(parser, token_category_preprocessor);
+		fck_assert(bs == es && "UUuh, replacement list not on the same shit? What the fuck?");
 
-	switch (view.token->type)
-	{
-	default:
-	case token_preprocessor_va_args:     /* define */
-	case token_preprocessor_header_name: /* include */
-		/* These are complimentary */
-		fck_fail;
-		break;
-	case token_preprocessor_defined:
-	case token_preprocessor_embed:
-	case token_preprocessor_error:
-	case token_preprocessor_line:
-	case token_preprocessor_pragma:
-		/* Not implemented yet */
-		fck_fail;
-		break;
-	case token_preprocessor_define: gen_define(parser, view); break;
-	case token_preprocessor_undef : gen_undef(parser, view); break;
-	case token_preprocessor_elif:
-		if (gen_pp_eval_stack_peek(&parser->pp.evals))
-		{
-			gen_skip_pp_block(parser, view);
-			break;
-		}
-		/* FALL THROUGH!!! */
-		/* ~~~~~~~~~~^~!!! */
-	case token_preprocessor_if:
-		// TODO
-		break;
-	case token_preprocessor_elifdef:
-		if (gen_pp_eval_stack_peek(&parser->pp.evals))
-		{
-			gen_skip_pp_block(parser, view);
-			break;
-		}
-		/* FALL THROUGH!!! */
-		/* ~~~~~~~^~~~~!!! */
-	case token_preprocessor_ifdef:
-		if (!gen_pp_eval_stack_push(&parser->pp.evals, gen_is_defined(parser, &view)))
-		{
-			gen_maybe_repeat_pp_branch(parser, gen_skip_pp_block(parser, view));
-		}
-		break;
-	case token_preprocessor_elifndef:
-		if (gen_pp_eval_stack_peek(&parser->pp.evals))
-		{
-			gen_skip_pp_block(parser, view);
-			break;
-		}
-		/* FALL THROUGH!!! */
-		/* ~~~^~~~~~~~~!!! */
-	case token_preprocessor_ifndef:
-		if (gen_pp_eval_stack_push(&parser->pp.evals, gen_is_defined(parser, &view)))
-		{
-			gen_maybe_repeat_pp_branch(parser, gen_skip_pp_block(parser, view));
-		}
-		break;
-	case token_preprocessor_else:
-		if (gen_pp_eval_stack_peek(&parser->pp.evals))
-		{
-			gen_skip_pp_block(parser, view);
-			break;
-		}
-		break;
-	case token_preprocessor_endif  : gen_pp_eval_stack_pop(&parser->pp.evals); break;
-	case token_preprocessor_include: gen_include(parser, view); break;
+		// Somewhere AROUND here... Shit gets fucked up???
+
+		const fckc_size_t  offset = gen_token_segment_offset(bs, bt);
+		const source_text *source = bs->source + offset;
+		// I feel like using distance in this context might backfire...
+		const fckc_size_t  count  = gen_token_stream_v2_distance(stream, es, et);
+
+		gen_pp_define_v2 *define   = gen_pp_define_v2_set_add(&parser->pp.defines, identifier);
+		define->parameters         = parameters;
+		define->replacement.count  = count;
+		define->replacement.tokens = bt;
+		define->replacement.source = source;
+
+		// Jump to the end, which should be... ON new line
+		gen_token_stream_v2_jump(stream, es, et);
+		// Maybe also next-over newline since jump puts us ON newline, but maybe maintaining newline is healthy
+		// gen_token_stream_v2_next(stream);
 	}
 }
 
-static inline void gen_parse_punctuator_single(gen_parser *parser)
+static inline void gen_parse_v2_preprocessor_undef(gen_parser_v2 *parser, gen_token_stream_v2 *stream)
 {
-	const gen_parse_view view = gen_view(parser, token_category_punctuator_single);
-	switch (view.token->type)
-	{
-	default                               : fck_fail; break;
-	case token_punctuator_single_lbracket : break;
-	case token_punctuator_single_rbracket : break;
-	case token_punctuator_single_lparen   : break;
-	case token_punctuator_single_rparen   : break;
-	case token_punctuator_single_lbrace   : break;
-	case token_punctuator_single_rbrace   : break;
-	case token_punctuator_single_question : break;
-	case token_punctuator_single_semicolon: break;
-	case token_punctuator_single_colon    : break;
-	case token_punctuator_single_comma    : break;
-	case token_punctuator_single_tilde    : break;
-	case token_punctuator_single_newline  : break;
-	case token_punctuator_single_dot      : break;
-	case token_punctuator_single_plus     : break;
-	case token_punctuator_single_minus    : break;
-	case token_punctuator_single_percent  : break;
-	case token_punctuator_single_star     : break;
-	case token_punctuator_single_slash    : break;
-	case token_punctuator_single_caret    : break;
-	case token_punctuator_single_ampersand: break;
-	case token_punctuator_single_pipe     : break;
-	case token_punctuator_single_exclaim  : break;
-	case token_punctuator_single_less     : break;
-	case token_punctuator_single_greater  : break;
-	case token_punctuator_single_equal    : break;
-	case token_punctuator_single_hash     : break;
-	}
+	fck_assert(token_is(*stream->token, token_category_preprocessor, token_preprocessor_undef));
+	gen_token_stream_v2_next(stream);
+
+	fck_assert(token_is(*stream->token, token_category_common, token_common_identifier));
+	const source_text identifier = *stream->source;
+	gen_token_stream_v2_next(stream);
+
+	gen_pp_define_v2_set_remove(parser->pp.defines, identifier);
+
+	const token newline = make_token(token_category_punctuator_single, token_punctuator_single_newline);
+	gen_token_stream_v2_goto(stream, newline);
 }
 
-static inline void gen_parse_punctuator_multi(gen_parser *parser)
+static void gen_parse_v2_preprocessor(gen_parser_v2 *parser, gen_token_stream_v2 *stream)
 {
-	const gen_parse_view view = gen_view(parser, token_category_punctuator_multi);
-	switch (view.token->type)
+	fck_assert(token_of(*stream->token, token_category_preprocessor));
+
+	const token needle = make_token(token_category_punctuator_single, token_punctuator_single_newline);
+
+	int repeat;
+	do
 	{
-	default                                          : fck_fail; break;
-	case token_punctuator_multi_arrow                : break;
-	case token_punctuator_multi_minus_minus          : break;
-	case token_punctuator_multi_plus_plus            : break;
-	case token_punctuator_multi_less_less            : break;
-	case token_punctuator_multi_greater_greater      : break;
-	case token_punctuator_multi_less_equal           : break;
-	case token_punctuator_multi_greater_equal        : break;
-	case token_punctuator_multi_equal_equal          : break;
-	case token_punctuator_multi_exclaim_equal        : break;
-	case token_punctuator_multi_ampersand_ampersand  : break;
-	case token_punctuator_multi_pipe_pipe            : break;
-	case token_punctuator_multi_ellipsis             : break;
-	case token_punctuator_multi_plus_equal           : break;
-	case token_punctuator_multi_minus_equal          : break;
-	case token_punctuator_multi_star_equal           : break;
-	case token_punctuator_multi_slash_equal          : break;
-	case token_punctuator_multi_percent_equal        : break;
-	case token_punctuator_multi_less_less_equal      : break;
-	case token_punctuator_multi_greater_greater_equal: break;
-	case token_punctuator_multi_ampersand_equal      : break;
-	case token_punctuator_multi_pipe_equal           : break;
-	case token_punctuator_multi_caret_equal          : break;
-	case token_punctuator_multi_hash_hash            : break;
-	}
-}
-
-static void gen_parser_run(gen_parser *parser)
-{
-	const source_text *source;
-	const token       *tokens;
-	const fckc_size_t  count = token_soa_split_const(parser->soa, &source, &tokens);
-	fck_assert(count <= parser->end);
-
-	gen_parser_for(parser)
-	{
-		const token *token = tokens + parser->cursor;
-
-		fck_assert(token->category != token_category_invalid);
-		switch (token->category)
+		repeat = 0;
+		switch (stream->token->type)
 		{
-		case token_category_common           : gen_parse_common(parser); break;
-		case token_category_keyword_standard : gen_parse_keyword_standard(parser); break;
-		case token_category_keyword_extended : gen_parse_keyword_extended(parser); break;
-		case token_category_constant         : gen_parse_constant(parser); break;
-		case token_category_preprocessor     : gen_parse_preprocessor(parser); break;
-		case token_category_punctuator_single: gen_parse_punctuator_single(parser); break;
-		case token_category_punctuator_multi : gen_parse_punctuator_multi(parser); break;
+		case token_preprocessor_include    : gen_parse_v2_preprocessor_include(parser, stream); break;
+		case token_preprocessor_define     : gen_parse_v2_preprocessor_define(parser, stream); break;
+		case token_preprocessor_undef      : gen_parse_v2_preprocessor_undef(parser, stream); break;
+		case token_preprocessor_if         : repeat = gen_parse_v2_preprocessor_if(parser, stream); break;
+		case token_preprocessor_elif       : repeat = gen_parse_v2_preprocessor_elif(parser, stream); break;
+		case token_preprocessor_else       : repeat = gen_parse_v2_preprocessor_else(parser, stream); break;
+		case token_preprocessor_ifdef      : repeat = gen_parse_v2_preprocessor_ifdef(parser, stream); break;
+		case token_preprocessor_ifndef     : repeat = gen_parse_v2_preprocessor_ifndef(parser, stream); break;
+		case token_preprocessor_endif      : gen_parse_v2_preprocessor_endif(parser, stream); break;
+		case token_preprocessor_pragma     : gen_token_stream_v2_goto(stream, needle); break; // MEH
+		case token_preprocessor_line       : gen_token_stream_v2_goto(stream, needle); break;
+		case token_preprocessor_error      : gen_token_stream_v2_goto(stream, needle); break;
+		case token_preprocessor_embed      : gen_token_stream_v2_goto(stream, needle); break;
+		case token_preprocessor_elifdef    : gen_token_stream_v2_goto(stream, needle); break;
+		case token_preprocessor_elifndef   : gen_token_stream_v2_goto(stream, needle); break;
+		case token_preprocessor_defined    : fck_fail; break;
+		case token_preprocessor_header_name: fck_fail; break;
+		case token_preprocessor_va_args    : fck_fail; break;
+		default                            : fck_fail; break;
+		}
+	} while (repeat);
+}
+
+static inline void gen_pp_define_v2_print(const gen_pp_define_v2 *define)
+{
+	printf("%.*s\t=>", to_int(define->identifier.len), source_text_get(&define->identifier));
+	if (define->parameters)
+	{
+		printf("\tparameters=[");
+		for (fckc_size_t index = 0; index < fck_dynarr_count(define->parameters); index++)
+		{
+			// Uuh... I think it HAS to be an identifier even... PUUUHH
+			const gen_pp_parameter *parameter = define->parameters + index;
+			printf("%.*s", to_int(parameter->source.len), source_text_get(&parameter->source));
+		}
+		printf("]");
+	}
+	{
+		printf("\treplacement=[");
+		for (fckc_size_t index = 0; index < define->replacement.count; index++)
+		{
+			const source_text *current = define->replacement.source + index;
+			printf("%.*s", to_int(current->len), source_text_get(current));
+		}
+		printf("]");
+	}
+	printf("\n");
+}
+
+static inline void gen_pp_define_v2_set_print(gen_pp_define_v2_set *set)
+{
+	for (fckc_size_t index = 0; index < set->capacity; index++)
+	{
+		gen_pp_define_v2 *current = set->entries + index;
+		if (current->hash != gen_pp_define_v2_hash_tombstone && current->hash != gen_pp_define_v2_hash_unused)
+		{
+			gen_pp_define_v2_print(current);
+		}
+	}
+}
+
+int gen_parse_v2(struct gen_database *gendb, const struct gen_entry *entry)
+{
+	kll_allocator    *allocator = kll_as_allocator(gendb->lifetime);
+	struct token_soa *result    = token_soa_new(allocator, 512);
+
+	gen_parser_v2 parser = gen_parser_v2_create(gendb);
+
+	gen_token_stream_v2 stream = gen_token_stream_v2_create(gendb, entry->soa);
+	while (gen_token_stream_v2_next(&stream))
+	{
+		switch (stream.token->category)
+		{
+		case token_category_preprocessor     : gen_parse_v2_preprocessor(&parser, &stream); break;
+		case token_category_common           :
+		case token_category_keyword_extended :
+		case token_category_keyword_standard :
+		case token_category_constant         :
+		case token_category_punctuator_single:
+		case token_category_punctuator_multi : token_soa_add(allocator, &result, stream.source, stream.token); break;
 		case token_category_invalid          : fck_fail; break;
 		}
 	}
-}
 
-int gen_parse(struct gen_database *gendb, const struct gen_entry *entry)
-{
-	gen_parser parser = {
-		.gendb      = gendb,
-		.soa        = entry->soa,
-		.cursor     = 0,
-		.begin      = 0,
-		.pp.defines = fck_set_new(gen_pp_define, gendb->allocator, 512),
-		.end        = token_soa_count(entry->soa),
-	};
+	gen_parser_v2_destroy(&parser);
 
-	gen_parser_run(&parser);
+	gen_pp_define_v2_set_print(parser.pp.defines);
+	tokens_print(result);
+	const source_text *text;
+	const token       *tokens;
+	const fckc_size_t  count = token_soa_split_const(entry->soa, &text, &tokens);
+	for (fckc_size_t index = 0; index < count; index++)
+	{
+		// if (token_is(tokens[index], token_category_punctuator_multi, token_punctuator_multi_hash_hash))
+		{
+			const source_text *current = text + index;
+			const char        *raw     = source_text_get(current);
+			if (current->len == 2)
+			{
+				if (raw[0] == '#' || raw[1] == '4')
+				{
+					break;
+				}
+			}
+		}
+	}
+
 	return 0;
 }

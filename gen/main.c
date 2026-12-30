@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include <limits.h>
 #include <string.h>
 
 #include "gen_parser.h"
@@ -222,8 +223,7 @@ static fck_hash_int text_hash(text lhs)
 static const char *token_type_string(token_type type)
 {
 #define CASE(x)                                                                                                                            \
-	case x:                                                                                                                                \
-		return #x
+	case x: return #x
 	switch (type)
 	{
 		CASE(token_ignore);
@@ -319,8 +319,7 @@ static const char *token_type_string(token_type type)
 		CASE(token_pp_line);
 		CASE(token_pp_warning);
 		CASE(token_pp_embed);
-	default:
-		return "<unknown>";
+	default: return "<unknown>";
 	}
 #undef CASE
 }
@@ -570,105 +569,39 @@ static fckc_size_t symbol(fckc_size_t index, char *source, fckc_size_t total, ol
 
 		switch (symbol % 107)
 		{
-		case ';' % 107:
-			type = token_semicolon;
-			break;
-		case ':' % 107:
-			type = token_colon;
-			break;
-		case '{' % 107:
-			type = token_scope_open;
-			break;
-		case '}' % 107:
-			type = token_scope_close;
-			break;
-		case '(' % 107:
-			type = token_paren_open;
-			break;
-		case ')' % 107:
-			type = token_paren_close;
-			break;
-		case '[' % 107:
-			type = token_bracket_open;
-			break;
-		case ']' % 107:
-			type = token_bracket_close;
-			break;
-		case '*' % 107:
-			type = token_asterisk;
-			break;
-		case '+' % 107:
-			type = token_plus;
-			break;
-		case '-' % 107:
-			type = token_minus;
-			break;
-		case '/' % 107:
-			type = token_slash;
-			break;
-		case '%' % 107:
-			type = token_percent;
-			break;
-		case '.' % 107:
-			type = token_dot;
-			break;
-		case ',' % 107:
-			type = token_comma;
-			break;
-		case '&' % 107:
-			type = token_ampersand;
-			break;
-		case '&&' % 107:
-			type = token_logical_and;
-			break;
-		case '|' % 107:
-			type = token_pipe;
-			break;
-		case '||' % 107:
-			type = token_logical_or;
-			break;
-		case '^' % 107:
-			type = token_caret;
-			break;
-		case '~' % 107:
-			type = token_tilde;
-			break;
-		case '!' % 107:
-			type = token_exclamation;
-			break;
-		case '?' % 107:
-			type = token_question;
-			break;
-		case '>' % 107:
-			type = token_bigger;
-			break;
-		case '<' % 107:
-			type = token_smaller;
-			break;
-		case '=' % 107:
-			type = token_equals;
-			break;
-		case '==' % 107:
-			type = token_equal_equal;
-			break;
-		case '!=' % 107:
-			type = token_not_equal;
-			break;
-		case '<=' % 107:
-			type = token_less_equal;
-			break;
-		case '>=' % 107:
-			type = token_greater_equal;
-			break;
-		case '<<' % 107:
-			type = token_shift_left;
-			break;
-		case '>>' % 107:
-			type = token_shift_right;
-			break;
-		case '\n' % 107:
-			type = token_newline;
-			break;
+		case ';' % 107 : type = token_semicolon; break;
+		case ':' % 107 : type = token_colon; break;
+		case '{' % 107 : type = token_scope_open; break;
+		case '}' % 107 : type = token_scope_close; break;
+		case '(' % 107 : type = token_paren_open; break;
+		case ')' % 107 : type = token_paren_close; break;
+		case '[' % 107 : type = token_bracket_open; break;
+		case ']' % 107 : type = token_bracket_close; break;
+		case '*' % 107 : type = token_asterisk; break;
+		case '+' % 107 : type = token_plus; break;
+		case '-' % 107 : type = token_minus; break;
+		case '/' % 107 : type = token_slash; break;
+		case '%' % 107 : type = token_percent; break;
+		case '.' % 107 : type = token_dot; break;
+		case ',' % 107 : type = token_comma; break;
+		case '&' % 107 : type = token_ampersand; break;
+		case '&&' % 107: type = token_logical_and; break;
+		case '|' % 107 : type = token_pipe; break;
+		case '||' % 107: type = token_logical_or; break;
+		case '^' % 107 : type = token_caret; break;
+		case '~' % 107 : type = token_tilde; break;
+		case '!' % 107 : type = token_exclamation; break;
+		case '?' % 107 : type = token_question; break;
+		case '>' % 107 : type = token_bigger; break;
+		case '<' % 107 : type = token_smaller; break;
+		case '=' % 107 : type = token_equals; break;
+		case '==' % 107: type = token_equal_equal; break;
+		case '!=' % 107: type = token_not_equal; break;
+		case '<=' % 107: type = token_less_equal; break;
+		case '>=' % 107: type = token_greater_equal; break;
+		case '<<' % 107: type = token_shift_left; break;
+		case '>>' % 107: type = token_shift_right; break;
+		case '\n' % 107: type = token_newline; break;
 		}
 
 		if (type != token_ignore)
@@ -704,14 +637,10 @@ static fckc_size_t included_header_name(fckc_size_t index, char *source, fckc_si
 		char *current = source + index;
 		switch (*current)
 		{
-		case '\"':
-			return strip(index, source, total, '\"', '\"', token_header_name, tokens);
-		case '\'':
-			return strip(index, source, total, '\'', '\'', token_header_name, tokens);
-		case '<':
-			return strip(index, source, total, '<', '>', token_header_name, tokens);
-		case '\n':
-			return total;
+		case '\"': return strip(index, source, total, '\"', '\"', token_header_name, tokens);
+		case '\'': return strip(index, source, total, '\'', '\'', token_header_name, tokens);
+		case '<' : return strip(index, source, total, '<', '>', token_header_name, tokens);
+		case '\n': return total;
 		}
 	}
 	return index;
@@ -895,8 +824,7 @@ static fckc_size_t preprocessor(fckc_size_t index, char *source, fckc_size_t tot
 							type = token_pp_elifndef;
 						}
 						break;
-					default:
-						return total;
+					default: return total;
 					}
 					if (type == token_ignore)
 					{
@@ -907,8 +835,7 @@ static fckc_size_t preprocessor(fckc_size_t index, char *source, fckc_size_t tot
 
 					switch (type)
 					{
-					case token_ignore:
-						return total;
+					case token_ignore: return total;
 					case token_pp_include:
 						// We handle header_name immediately - So in this case include can expect a
 						return included_header_name(index, source, total, tokens);
@@ -931,18 +858,10 @@ static old_token *prepare(char *source, fckc_size_t total)
 		char *current = source + index;
 		switch (*current)
 		{
-		case '\n':
-			tokens_push(&tokens, token_newline, current, 1);
-			break;
-		case '\"':
-			index = strip(index, source, total, '\"', '\"', token_string_literal, &tokens);
-			break;
-		case '\'':
-			index = strip(index, source, total, '\'', '\'', token_char_literal, &tokens);
-			break;
-		case '#':
-			index = preprocessor(index, source, total, &tokens);
-			break;
+		case '\n': tokens_push(&tokens, token_newline, current, 1); break;
+		case '\"': index = strip(index, source, total, '\"', '\"', token_string_literal, &tokens); break;
+		case '\'': index = strip(index, source, total, '\'', '\'', token_char_literal, &tokens); break;
+		case '#' : index = preprocessor(index, source, total, &tokens); break;
 		default:
 			if (isalpha(*current) || *current == '_')
 			{
@@ -1122,8 +1041,7 @@ static old_token *parameter_list(kll_arena *arena, const old_token *begin, const
 	{
 		switch (current->type)
 		{
-		case token_comma:
-			break;
+		case token_comma     : break;
 		case token_identifier: {
 			const fckc_u64 hash = text_hash(current->value);
 			fck_set_add(tokens, hash, *current);
@@ -1150,9 +1068,7 @@ static old_token *parameter_list(kll_arena *arena, const old_token *begin, const
 			fck_set_add(tokens, text_hash(va_arg_token.value), va_arg_token);
 			break;
 		};
-		default:
-			fck_assert(0);
-			break;
+		default: fck_assert(0); break;
 		}
 	}
 	return tokens;
@@ -1442,9 +1358,7 @@ static fckc_size_t skip_branch(const old_token *tokens, fckc_size_t index)
 		{
 		case token_pp_if:
 		case token_pp_ifndef:
-		case token_pp_ifdef:
-			depth++;
-			break;
+		case token_pp_ifdef : depth++; break;
 
 		case token_pp_endif:
 			depth--;
@@ -1523,27 +1437,13 @@ static element token_to_element(const old_token *current)
 				index = index + 1;
 				switch (raw[index])
 				{
-				case 'n':
-					c = '\n';
-					break;
-				case 't':
-					c = '\t';
-					break;
-				case 'r':
-					c = '\r';
-					break;
-				case '0':
-					c = '\0';
-					break;
-				case '\\':
-					c = '\\';
-					break;
-				case '\'':
-					c = '\'';
-					break;
-				default:
-					c = (unsigned char)raw[index];
-					break;
+				case 'n' : c = '\n'; break;
+				case 't' : c = '\t'; break;
+				case 'r' : c = '\r'; break;
+				case '0' : c = '\0'; break;
+				case '\\': c = '\\'; break;
+				case '\'': c = '\''; break;
+				default  : c = (unsigned char)raw[index]; break;
 				}
 			}
 			e.i64 = (e.i64 << 8) | c;
@@ -1581,8 +1481,7 @@ static element token_to_element(const old_token *current)
 		return e;
 	}
 	}
-	default:
-		return (element){0};
+	default: return (element){0};
 	}
 }
 
@@ -1614,38 +1513,26 @@ static int token_op_precedence(token_type type)
 {
 	switch (type)
 	{
-	case token_question:
-		return 1;
-	case token_logical_or:
-		return 2;
-	case token_logical_and:
-		return 3;
-	case token_pipe:
-		return 4;
-	case token_caret:
-		return 5;
-	case token_ampersand:
-		return 6;
-	case token_equal_equal:
-	case token_not_equal:
-		return 7;
-	case token_smaller:
-	case token_bigger:
-	case token_less_equal:
-	case token_greater_equal:
-		return 8;
-	case token_shift_left:
-	case token_shift_right:
-		return 9;
-	case token_plus:
-	case token_minus:
-		return 10;
-	case token_asterisk:
-	case token_slash:
-	case token_percent:
-		return 11;
-	default:
-		return 0;
+	case token_question     : return 1;
+	case token_logical_or   : return 2;
+	case token_logical_and  : return 3;
+	case token_pipe         : return 4;
+	case token_caret        : return 5;
+	case token_ampersand    : return 6;
+	case token_equal_equal  :
+	case token_not_equal    : return 7;
+	case token_smaller      :
+	case token_bigger       :
+	case token_less_equal   :
+	case token_greater_equal: return 8;
+	case token_shift_left   :
+	case token_shift_right  : return 9;
+	case token_plus         :
+	case token_minus        : return 10;
+	case token_asterisk     :
+	case token_slash        :
+	case token_percent      : return 11;
+	default                 : return 0;
 	}
 }
 
@@ -1752,14 +1639,9 @@ static void expand_condition(kll_arena *arena, constant **constants, evaluation_
 							current = src + index;
 							switch (current->type)
 							{
-							case token_paren_open:
-								depth = depth + 1;
-								break;
-							case token_paren_close:
-								depth = depth - 1;
-								break;
-							case token_pp_va_args:
-								break;
+							case token_paren_open : depth = depth + 1; break;
+							case token_paren_close: depth = depth - 1; break;
+							case token_pp_va_args : break;
 							case token_comma:
 								if (depth == 0)
 								{
@@ -1783,9 +1665,7 @@ static void expand_condition(kll_arena *arena, constant **constants, evaluation_
 									//  expand_condition(arena, constants, eval, src, arg_begin, end);
 								}
 								break;
-							default:
-								fck_assert(0);
-								break;
+							default: fck_assert(0); break;
 							}
 						}
 					}
@@ -1885,25 +1765,18 @@ static element evaluate_unary(token_type op, element operand)
 {
 	switch (op)
 	{
-	case token_plus:
-		return operand;
+	case token_plus : return operand;
 
-	case token_minus:
-		operand.u64 = -operand.u64;
-		return operand;
+	case token_minus: operand.u64 = -operand.u64; return operand;
 
-	case token_tilde:
-		operand.u64 = ~operand.u64;
-		return operand;
+	case token_tilde: operand.u64 = ~operand.u64; return operand;
 
 	case token_exclamation:
 		operand.u64         = !evluate_as_boolean(operand);
 		operand.is_unsigned = 0;
 		return operand;
 
-	default:
-		fck_assert(0);
-		return (element){0};
+	default: fck_assert(0); return (element){0};
 	}
 }
 
@@ -1950,40 +1823,18 @@ static element evaluate_binary(token_type op, element lhs, element rhs)
 		res.u64         = (ca >= cb);
 		res.is_unsigned = 0;
 		break;
-	case token_plus:
-		res.u64 = lhs.u64 + rhs.u64;
-		break;
-	case token_minus:
-		res.u64 = lhs.u64 - rhs.u64;
-		break;
-	case token_asterisk:
-		res.u64 = lhs.u64 * rhs.u64;
-		break;
-	case token_ampersand:
-		res.u64 = lhs.u64 & rhs.u64;
-		break;
-	case token_pipe:
-		res.u64 = lhs.u64 | rhs.u64;
-		break;
-	case token_caret:
-		res.u64 = lhs.u64 ^ rhs.u64;
-		break;
-	case token_shift_left:
-		res.u64 = lhs.u64 << rhs.u64;
-		break;
-	case token_shift_right:
-		res.u64 = is_unsigned ? (lhs.u64 >> rhs.u64) : to_u64(lhs.i64 >> rhs.i64);
-		break;
-	case token_slash:
-		res.u64 = is_unsigned ? (lhs.u64 / rhs.u64) : to_u64(lhs.i64 / rhs.i64);
-		break;
-	case token_percent:
-		res.u64 = is_unsigned ? (lhs.u64 % rhs.u64) : to_u64(lhs.i64 % rhs.i64);
-		break;
+	case token_plus       : res.u64 = lhs.u64 + rhs.u64; break;
+	case token_minus      : res.u64 = lhs.u64 - rhs.u64; break;
+	case token_asterisk   : res.u64 = lhs.u64 * rhs.u64; break;
+	case token_ampersand  : res.u64 = lhs.u64 & rhs.u64; break;
+	case token_pipe       : res.u64 = lhs.u64 | rhs.u64; break;
+	case token_caret      : res.u64 = lhs.u64 ^ rhs.u64; break;
+	case token_shift_left : res.u64 = lhs.u64 << rhs.u64; break;
+	case token_shift_right: res.u64 = is_unsigned ? (lhs.u64 >> rhs.u64) : to_u64(lhs.i64 >> rhs.i64); break;
+	case token_slash      : res.u64 = is_unsigned ? (lhs.u64 / rhs.u64) : to_u64(lhs.i64 / rhs.i64); break;
+	case token_percent    : res.u64 = is_unsigned ? (lhs.u64 % rhs.u64) : to_u64(lhs.i64 % rhs.i64); break;
 
-	default:
-		fck_assert(0);
-		break;
+	default               : fck_assert(0); break;
 	}
 
 	return res;
@@ -2029,23 +1880,18 @@ static element evaluate_prefix(fckc_size_t *index, element *elements, fckc_size_
 
 	switch (current->type)
 	{
-	case token_number:
-		*index = *index + 1;
-		return *current;
-	case token_plus:
-	case token_minus:
-	case token_tilde:
+	case token_number     : *index = *index + 1; return *current;
+	case token_plus       :
+	case token_minus      :
+	case token_tilde      :
 	case token_exclamation: {
 		token_type op   = current->type;
 		*index          = *index + 1;
 		element operand = evaluate_prefix(index, elements, count);
 		return evaluate_unary(op, operand);
-	case token_paren_open:
-		return evaluate_group(index, elements, count);
+	case token_paren_open: return evaluate_group(index, elements, count);
 	}
-	default:
-		fck_assert(0);
-		return (element){0};
+	default: fck_assert(0); return (element){0};
 	}
 }
 
@@ -2065,16 +1911,10 @@ static element evaluate_expression(fckc_size_t *index, element *elements, fckc_s
 
 		switch (current->type)
 		{
-		case token_question:
-			left = evaluate_ternary(index, elements, count, left);
-			break;
-		case token_paren_open:
-			evaluate_group(index, elements, count);
-			break;
-		case token_paren_close:
-			fck_assert(0);
-			break;
-		default: {
+		case token_question   : left = evaluate_ternary(index, elements, count, left); break;
+		case token_paren_open : evaluate_group(index, elements, count); break;
+		case token_paren_close: fck_assert(0); break;
+		default               : {
 			fckc_size_t   next  = *index + 1;
 			const element right = evaluate_expression(&next, elements, count, next_precedence + 1);
 			left                = evaluate_binary(current->type, left, right);
@@ -2199,9 +2039,7 @@ static old_token *fill(kll_arena *arena, constant **constants, evaluation_stack 
 				break;
 			}
 			break;
-		case token_pp_endif:
-			evaluation_stack_pop(eval);
-			break;
+		case token_pp_endif: evaluation_stack_pop(eval); break;
 		case token_pp_elifndef:
 			if (evaluation_stack_peek(eval))
 			{
@@ -2240,17 +2078,11 @@ static old_token *fill(kll_arena *arena, constant **constants, evaluation_stack 
 		case token_pp_pragma:
 			// BIG TODO! :D
 			break;
-		case token_pp_error:
-			break;
-		case token_pp_line:
-			break;
-		case token_pp_warning:
-			break;
-		case token_pp_embed:
-			break;
-		default:
-			fck_dynarr_add(dst, *current);
-			break;
+		case token_pp_error  : break;
+		case token_pp_line   : break;
+		case token_pp_warning: break;
+		case token_pp_embed  : break;
+		default              : fck_dynarr_add(dst, *current); break;
 		}
 	}
 	return dst;
@@ -2352,7 +2184,7 @@ int main(int argc, char **argv)
 	const char *system = from_args("system", argc, argv);
 	if (system == NULL)
 	{
-		return -1;
+		// return -1;
 	}
 #endif
 #if defined(fck_gen_target_path)
@@ -2370,16 +2202,18 @@ int main(int argc, char **argv)
 	kll_arena *arena = kll->arena->create(kll->system, 4096);
 	kll_arena *temp  = kll->arena->create(kll->system, 4096);
 
+	//	struct token_soa *output = gen_tokenise_glue(temp, source_text_from_literal(">"), source_text_from_literal(">"));
+
 	header      *headers      = fck_set_new(header, arena, 512);
 	compilation *compilations = fck_dynarr_new(compilation, arena, 512);
-	// const char  *issue        = "C:/Users/jukai/Documents/fck-engine/nuklear/src/nuklear.h";
-	//{
-	//	const char *name   = skip_until_last(issue, '/');
-	//	header      target = {.path = issue, .name = name};
-	//	fck_set_add(headers, fck_hash(name, strlen(name)), target);
-	// }
-	setup_user(arena, path, &headers, &compilations);
-	//setup_system(arena, system, &headers);
+	const char  *issue        = "/Users/ruthenium/GitHub/fck-engine/api/include/fck_apis.h";
+	{
+		const char *name   = skip_until_last(issue, '/');
+		header      target = {.path = issue, .name = name};
+		fck_set_add(headers, fck_hash(name, strlen(name)), target);
+	}
+	// setup_user(arena, path, &headers, &compilations);
+	//   setup_system(arena, system, &headers);
 
 	struct gen_database *gendb = gen_database_new(kll->system);
 
@@ -2387,18 +2221,24 @@ int main(int argc, char **argv)
 	while (fck_set_next(headers, it))
 	{
 		header *value = headers + it;
-		gen_tokenise(gendb, value->name, value->path);
+		gen_tokenise_from_file(gendb, value->name, value->path);
 	}
-	//return 0;
+	// return 0;
+
+	const gen_entry *entry = gen_database_get_from_cstring(gendb, "fck_apis.h");
+	if (entry)
+	{
+		gen_parse_v2(gendb, entry);
+	}
 
 	const fckc_size_t count = fck_dynarr_count(compilations);
 	for (fckc_size_t index = 0; index < count; index++)
 	{
 		compilation     *value = compilations + index;
-		const gen_entry *entry = gen_tokenise(gendb, value->name, value->path);
+		const gen_entry *entry = gen_tokenise_from_file(gendb, value->name, value->path);
 		if (entry)
 		{
-			gen_parse(gendb, entry);
+			gen_parse_v2(gendb, entry);
 		}
 		// value->tokens      = substitute(arena, value->tokens, headers);
 	}

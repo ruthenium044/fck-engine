@@ -9,9 +9,7 @@ add_library(${PROJECT_NAME})
 if(MSVC)
     target_compile_options(${PROJECT_NAME} PRIVATE /W4 /WX /we4244)
 else()
-    target_compile_options(${PROJECT_NAME} PRIVATE
-        -Weverything
-    )
+    target_compile_options(${PROJECT_NAME} PRIVATE -Weverything)
 endif()
 
 add_library(fck::os ALIAS ${PROJECT_NAME})

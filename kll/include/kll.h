@@ -3,8 +3,8 @@
 #ifndef FCK_KLL_H_INCLUDED
 #define FCK_KLL_H_INCLUDED
 
-#include <fckc_inttypes.h>
 #include <fckc_apidef.h>
+#include <fckc_inttypes.h>
 
 #define kll_api_name "kll"
 
@@ -13,7 +13,6 @@
 #else
 #define FCK_KLL_API FCK_IMPORT_API
 #endif
-
 
 struct kll_allocator;
 
@@ -25,14 +24,14 @@ typedef struct kll_allocator
 	// User data follows!
 } kll_allocator;
 
-#define kll_as_allocator(allocator) ((struct kll_allocator*)(allocator))
+#define kll_as_allocator(allocator) ((struct kll_allocator *)(allocator))
 struct kll_arena;
 
 typedef struct kll_arena
 {
 	kll_realloc_function *realloc;
-	void (*reset)(struct kll_arena* arena);
-	const char* (*format)(struct kll_arena* arena, const char* format, ...);
+	void                  (*reset)(struct kll_arena *arena);
+	char                 *(*format)(struct kll_arena *arena, const char *format, ...);
 	// User data follows!
 } kll_arena;
 
@@ -40,7 +39,7 @@ typedef struct kll_arena
 typedef struct kll_arena_api
 {
 	kll_arena *(*create)(kll_allocator *allocator, fckc_size_t capacity);
-	void (*destroy)(kll_arena *arena);
+	void       (*destroy)(kll_arena *arena);
 } kll_arena_api;
 
 typedef struct kll_api
@@ -50,7 +49,6 @@ typedef struct kll_api
 	kll_allocator *system;
 } kll_api;
 
-
-FCK_KLL_API extern struct kll_api* kll;
+FCK_KLL_API extern struct kll_api *kll;
 
 #endif // !FCK_KLL_H_INCLUDED

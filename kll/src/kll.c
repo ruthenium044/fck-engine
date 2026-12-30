@@ -10,8 +10,8 @@
 #include <stdio.h>
 #include <string.h>
 
-#include <fckc_assert.h>
 #include <fck_os.h>
+#include <fckc_assert.h>
 
 struct kll_memory_buffer_page;
 typedef struct kll_memory_buffer_page
@@ -31,11 +31,11 @@ typedef struct kll_memory_buffer
 
 static kll_memory_buffer_page *kll_memory_buffer_page_alloc(kll_allocator *allocator, fckc_size_t size)
 {
-	const fckc_size_t total = offsetof(kll_memory_buffer_page, values[size]);
-	kll_memory_buffer_page *page = (kll_memory_buffer_page *)kll_malloc(allocator, total);
-	page->capacity = size;
-	page->count = 0;
-	page->prev = NULL;
+	const fckc_size_t       total = offsetof(kll_memory_buffer_page, values[size]);
+	kll_memory_buffer_page *page  = (kll_memory_buffer_page *)kll_malloc(allocator, total);
+	page->capacity                = size;
+	page->count                   = 0;
+	page->prev                    = NULL;
 	return page;
 }
 
@@ -65,11 +65,11 @@ static void kll_memory_buffer_create(kll_allocator *allocator, kll_memory_buffer
 
 static fckc_size_t kll_memory_buffer_destroy(kll_allocator *allocator, kll_memory_buffer *buffer)
 {
-	fckc_size_t count = 0;
+	fckc_size_t             count   = 0;
 	kll_memory_buffer_page *current = buffer->current;
 	while (current)
 	{
-		count = count + current->count;
+		count                        = count + current->count;
 		kll_memory_buffer_page *prev = current->prev;
 		kll_memory_buffer_page_free(allocator, current);
 		current = prev;
@@ -90,7 +90,7 @@ static void *kll_memory_buffer_push(kll_allocator *allocator, kll_memory_buffer 
 			capacity = size * 2;
 		}
 
-		buffer->current = kll_memory_buffer_page_alloc(allocator, capacity);
+		buffer->current       = kll_memory_buffer_page_alloc(allocator, capacity);
 		buffer->current->prev = current;
 	}
 
@@ -100,8 +100,8 @@ static void *kll_memory_buffer_push(kll_allocator *allocator, kll_memory_buffer 
 
 typedef struct kLl_arena_implementation
 {
-	kll_arena base;
-	kll_allocator *allocator;
+	kll_arena         base;
+	kll_allocator    *allocator;
 	kll_memory_buffer buffer;
 } kLl_arena_implementation;
 
@@ -112,7 +112,7 @@ static void *kll_arena_realloc(struct kll_allocator *arena, void *ptr, fckc_size
 	{
 		return NULL;
 	}
-	
+
 	fck_assert(ptr == NULL && "Not supporting realloc in arena yet");
 
 	(void)file;
@@ -134,7 +134,7 @@ static void kll_arena_reset(struct kll_arena *arena)
 	kll_memory_buffer_create(impl->allocator, &impl->buffer, allocated);
 }
 
-static const char *kll_arena_format(struct kll_arena *arena, const char *format, ...)
+static char *kll_arena_format(struct kll_arena *arena, const char *format, ...)
 {
 	kLl_arena_implementation *impl = (kLl_arena_implementation *)arena;
 
@@ -152,8 +152,8 @@ static const char *kll_arena_format(struct kll_arena *arena, const char *format,
 		return NULL;
 	}
 
-	const fckc_size_t alloc_size = (fckc_size_t)required_size + 1;
-	char *string_buffer = (char *)kll_malloc(arena, alloc_size);
+	const fckc_size_t alloc_size    = (fckc_size_t)required_size + 1;
+	char             *string_buffer = (char *)kll_malloc(arena, alloc_size);
 
 	if (string_buffer == NULL)
 	{
@@ -170,11 +170,11 @@ static const char *kll_arena_format(struct kll_arena *arena, const char *format,
 static kll_arena *kll_arena_api_create(kll_allocator *allocator, fckc_size_t capacity)
 {
 	kLl_arena_implementation *impl = (kLl_arena_implementation *)kll_malloc(allocator, sizeof(*impl));
-	impl->allocator = allocator;
+	impl->allocator                = allocator;
 	kll_memory_buffer_create(impl->allocator, &impl->buffer, capacity);
 	impl->base.realloc = kll_arena_realloc;
-	impl->base.reset = kll_arena_reset;
-	impl->base.format = kll_arena_format;
+	impl->base.reset   = kll_arena_reset;
+	impl->base.format  = kll_arena_format;
 	return &impl->base;
 }
 
@@ -186,7 +186,7 @@ static void kll_arena_api_create_destroy(kll_arena *arena)
 }
 
 static kll_arena_api arena_api = {
-	.create = kll_arena_api_create,
+	.create  = kll_arena_api_create,
 	.destroy = kll_arena_api_create_destroy,
 };
 
@@ -216,7 +216,7 @@ static void *system_realloc(kll_allocator *allocator, void *ptr, fckc_size_t siz
 static kll_allocator system_allocator = {system_realloc};
 
 static kll_api kll_api_implementation = {
-	.arena = &arena_api,
+	.arena  = &arena_api,
 	.system = &system_allocator,
 };
 

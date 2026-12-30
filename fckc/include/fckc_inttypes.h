@@ -1,5 +1,4 @@
 // fckc_inttypes.h
-
 #ifndef FCKC_INTTYPES_H_INCLUDED
 #define FCKC_INTTYPES_H_INCLUDED
 
@@ -13,7 +12,6 @@
 // The issue with that is, that it should get replaced with fck_id at some point
 // Then we receive fck_id(type, 0x32312UL);
 #define fck_nameof(anything) sizeof(anything) ? #anything : ""
-
 
 // Semantics types...
 // I start doubting these

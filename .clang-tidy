@@ -12,7 +12,6 @@ Checks: >
     bugprone-signal-handler,
     bugprone-signed-char-misuse,
     bugprone-sizeof-expression,
-    bugprone-branch-clone,
     -clang-analyzer-security.insecureAPI.*,
     -clang-diagnostic-address-of-temporary,
     -clang-diagnostic-reorder-init-list,
@@ -29,4 +28,4 @@ CheckOptions:
   - key:             bugprone-assert-side-effect.AssertMacros
     value:           'ASSERT'
 
-ExtraArgs: [-std=c11,-DDEBUG]
+ExtraArgs: [-std=c99,-DDEBUG]

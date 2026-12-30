@@ -16,6 +16,7 @@
 #include <kll.h>
 #include <kll_format.h>
 #include <kll_malloc.h>
+#include <limits.h>
 #include <sht_render.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -102,7 +103,8 @@ static void setup_system_assembly(my_api *my, /* set */ fck_nuklear_property_ser
 	my->add_field(type, offsetof(fck_sprite_transform, vertical_index), primitives->f32, "vertical_index");
 
 	type = my->create_type(assembly, sizeof(fck_sprite_component), fck_nameof(fck_sprite_component));
-	my->add_field(type, offsetof(fck_sprite_component, configuration), my_typeof(my, assembly, fck_batchy_batch_configuration), "configuration");
+	my->add_field(type, offsetof(fck_sprite_component, configuration), my_typeof(my, assembly, fck_batchy_batch_configuration),
+	              "configuration");
 	my->add_field(type, offsetof(fck_sprite_component, transform), my_typeof(my, assembly, fck_sprite_transform), "transform");
 }
 
@@ -205,28 +207,17 @@ const char *fck_get_theme_name(fck_nuklear_theme theme_name)
 {
 	switch (theme_name)
 	{
-	case fck_nk_theme_white:
-		return "White";
-	case fck_nk_theme_ruta:
-		return "Perfect";
-	case fck_nk_theme_red:
-		return "Red";
-	case fck_nk_theme_blue:
-		return "Blue";
-	case fck_nk_theme_dark:
-		return "Dark";
-	case fck_nk_theme_dracula:
-		return "Dracula";
-	case fck_nk_theme_latte:
-		return "Latte";
-	case fck_nk_theme_frappe:
-		return "Frappe";
-	case fck_nk_theme_macchiato:
-		return "Macchiato";
-	case fck_nk_theme_mocha:
-		return "Mocha";
-	case fck_nk_theme_count:
-		return "";
+	case fck_nk_theme_white    : return "White";
+	case fck_nk_theme_ruta     : return "Perfect";
+	case fck_nk_theme_red      : return "Red";
+	case fck_nk_theme_blue     : return "Blue";
+	case fck_nk_theme_dark     : return "Dark";
+	case fck_nk_theme_dracula  : return "Dracula";
+	case fck_nk_theme_latte    : return "Latte";
+	case fck_nk_theme_frappe   : return "Frappe";
+	case fck_nk_theme_macchiato: return "Macchiato";
+	case fck_nk_theme_mocha    : return "Mocha";
+	case fck_nk_theme_count    : return "";
 	}
 	return "";
 	// todo add something to scream here
@@ -248,14 +239,9 @@ static int fck_nk_db_object_configure(fck_db_api *db, fck_db assets, fck_nuklear
 			const fck_db_property *property      = &named_property.value;
 			switch (property->type)
 			{
-			case fck_db_type_none:
-				break;
-			case fck_db_type_i32:
-				nk->element->label(view, "%s: %f", property_name, property->i32);
-				break;
-			case fck_db_type_f32:
-				nk->element->label(view, "%s: %f", property_name, property->f32);
-				break;
+			case fck_db_type_none: break;
+			case fck_db_type_i32 : nk->element->label(view, "%s: %f", property_name, property->i32); break;
+			case fck_db_type_f32 : nk->element->label(view, "%s: %f", property_name, property->f32); break;
 			case fck_db_type_memory:
 				// Maybe display bytes like a madman for debugging reasons
 				nk->element->label(view, "%s: <memory>");
@@ -276,15 +262,13 @@ static int fck_nk_db_object_configure(fck_db_api *db, fck_db assets, fck_nuklear
 			case fck_db_type_object:
 				save = fck_nk_db_object_configure(db, assets, nk, view, texture, driver, property_name, property->object) || save;
 				break;
-			case fck_db_type_string:
-				nk->element->label(view, "%s: %s", property_name, property->string);
-				break;
+			case fck_db_type_string: nk->element->label(view, "%s: %s", property_name, property->string); break;
 			case fck_db_type_object_set:
 				if (nk->panel->push(view, "%s (%llu)", property_name, db->set->count(property->set)))
 				{
-					fckc_size_t count = 0;
-					const fck_db_id  *child = NULL;
-					char        buffer[512];
+					fckc_size_t      count = 0;
+					const fck_db_id *child = NULL;
+					char             buffer[512];
 					while (db->set->iterate(property->set, &child))
 					{
 						(void)snprintf(buffer, sizeof(buffer), "%s[%u]", property_name, to_u32(count));
@@ -580,7 +564,7 @@ int main(int argc, char **argv)
 			fck_assert(os->so->is_ok(*plugins->so(current)));
 		}
 	}
-	
+
 	fck_input       *input   = (fck_input *)registry->find(fck_input_api_name);
 	sht_render_api  *render  = (sht_render_api *)registry->find(sht_render_api_name);
 	fck_texture_api *png     = (fck_texture_api *)registry->find(fck_texture_api_name);
@@ -795,11 +779,8 @@ int main(int argc, char **argv)
 			{
 				switch (e->description->id)
 				{
-				case fck_pkey_escape:
-					is_running = 0;
-					break;
-				default:
-					break;
+				case fck_pkey_escape: is_running = 0; break;
+				default             : break;
 				}
 				continue;
 			}

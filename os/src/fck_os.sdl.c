@@ -310,17 +310,10 @@ static fckc_i64 fck_filesystem_seek(fck_file file, fckc_i64 offset, fckc_u32 see
 	SDL_IOWhence whence;
 	switch ((fck_stream_seek_mode)seek_mode)
 	{
-	case fck_stream_cur:
-		whence = SDL_IO_SEEK_CUR;
-		break;
-	case fck_stream_end:
-		whence = SDL_IO_SEEK_END;
-		break;
-	case fck_stream_set:
-		whence = SDL_IO_SEEK_SET;
-		break;
-	default:
-		return -1;
+	case fck_stream_cur: whence = SDL_IO_SEEK_CUR; break;
+	case fck_stream_end: whence = SDL_IO_SEEK_END; break;
+	case fck_stream_set: whence = SDL_IO_SEEK_SET; break;
+	default            : return -1;
 	}
 	return (fckc_i64)SDL_SeekIO((SDL_IOStream *)file.handle, offset, whence);
 }
@@ -352,14 +345,9 @@ static int fck_filesystem_info(const char *path, fck_path_info *info)
 	{
 		switch (path_info.type)
 		{
-		default:
-			return 0;
-		case SDL_PATHTYPE_FILE:
-			info->type = fck_path_file;
-			break;
-		case SDL_PATHTYPE_DIRECTORY:
-			info->type = fck_path_directory;
-			break;
+		default                    : return 0;
+		case SDL_PATHTYPE_FILE     : info->type = fck_path_file; break;
+		case SDL_PATHTYPE_DIRECTORY: info->type = fck_path_directory; break;
 		}
 		info->modified = path_info.modify_time;
 		info->created  = path_info.create_time;
@@ -748,23 +736,12 @@ fckc_size_t fck_file_watcher_changes(fck_file_watcher watcher, fck_file_watcher_
 
 		switch (notify_info->Action)
 		{
-		case FILE_ACTION_ADDED:
-			event->type = fck_file_created;
-			break;
-		case FILE_ACTION_REMOVED:
-			event->type = fck_file_deleted;
-			break;
-		case FILE_ACTION_MODIFIED:
-			event->type = fck_file_modified;
-			break;
-		case FILE_ACTION_RENAMED_OLD_NAME:
-			event->type = fck_file_deleted;
-			break;
-		case FILE_ACTION_RENAMED_NEW_NAME:
-			event->type = fck_file_created;
-			break;
-		default:
-			break;
+		case FILE_ACTION_ADDED           : event->type = fck_file_created; break;
+		case FILE_ACTION_REMOVED         : event->type = fck_file_deleted; break;
+		case FILE_ACTION_MODIFIED        : event->type = fck_file_modified; break;
+		case FILE_ACTION_RENAMED_OLD_NAME: event->type = fck_file_deleted; break;
+		case FILE_ACTION_RENAMED_NEW_NAME: event->type = fck_file_created; break;
+		default                          : break;
 		}
 		count = count + 1;
 
@@ -802,7 +779,9 @@ void fck_file_watcher_destroy(fck_file_watcher watcher)
 }
 #elif defined(__APPLE__)
 
+#include <CoreFoundation/CFString.h>
 #include <CoreServices/CoreServices.h>
+
 #include <pthread.h>
 #include <string.h>
 
@@ -827,7 +806,9 @@ static void fck_fsevent_callback(ConstFSEventStreamRef streamRef, void *clientCa
                                  const FSEventStreamEventFlags eventFlags[], const FSEventStreamEventId eventIds[])
 {
 	fck_file_watcher_macos *fs;
+	fck_file_watcher_event *event;
 	char                  **paths;
+	int                     next_tail;
 	(void)streamRef;
 	(void)eventIds;
 
@@ -853,12 +834,12 @@ static void fck_fsevent_callback(ConstFSEventStreamRef streamRef, void *clientCa
 		if (!(eventFlags[i] & kFSEventStreamEventFlagItemIsFile))
 			continue;
 
-		const int next_tail = (fs->tail + 1) % FCK_MAC_BUFFER_SIZE;
+		next_tail = (fs->tail + 1) % FCK_MAC_BUFFER_SIZE;
 		if (next_tail == fs->head)
 			break;
 
-		fck_file_watcher_event *event = &fs->events[fs->tail];
-		event->time                   = os->chrono->now();
+		event       = &fs->events[fs->tail];
+		event->time = os->chrono->now();
 		strncpy(event->path, relative, sizeof(event->path) - 1);
 		event->path[sizeof(event->path) - 1] = '\0';
 
@@ -899,6 +880,11 @@ static void fck_fsevent_callback(ConstFSEventStreamRef streamRef, void *clientCa
 
 fck_file_watcher fck_file_watcher_create(const char *path)
 {
+	CFStringRef                    pathRef;
+	CFArrayRef                     pathsToWatch;
+	FSEventStreamContext           context;
+	const FSEventStreamCreateFlags flags = kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer;
+
 	fck_file_watcher_macos *fs = (fck_file_watcher_macos *)SDL_malloc(sizeof(*fs));
 	if (!fs)
 		return (fck_file_watcher){.handle = (void *)NULL};
@@ -911,11 +897,10 @@ fck_file_watcher fck_file_watcher_create(const char *path)
 	fs->tail = 0;
 	pthread_mutex_init(&fs->mutex, NULL);
 
-	CFStringRef pathRef      = CFStringCreateWithCString(NULL, path, kCFStringEncodingUTF8);
-	CFArrayRef  pathsToWatch = CFArrayCreate(NULL, (const void **)&pathRef, 1, NULL);
+	pathRef      = CFStringCreateWithCString(NULL, path, kCFStringEncodingUTF8);
+	pathsToWatch = CFArrayCreate(NULL, (const void **)&pathRef, 1, NULL);
 
-	FSEventStreamContext           context = {0, fs, NULL, NULL, NULL};
-	const FSEventStreamCreateFlags flags   = kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer;
+	context = (FSEventStreamContext){0, fs, NULL, NULL, NULL};
 
 	fs->stream = FSEventStreamCreate(NULL, &fck_fsevent_callback, &context, pathsToWatch, kFSEventStreamEventIdSinceNow, 0.1, flags);
 	fs->queue  = dispatch_queue_create("fck_file_watcher_queue", NULL);

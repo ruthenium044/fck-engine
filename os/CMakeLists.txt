@@ -37,7 +37,7 @@ if(APPLE)
     "-framework AppKit"
     "-framework CoreVideo"
     "-framework Cocoa"
-    "-framework CoreServices"
+
     "-framework QuartzCore")
 endif()
 

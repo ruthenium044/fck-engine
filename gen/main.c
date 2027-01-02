@@ -2206,13 +2206,13 @@ int main(int argc, char **argv)
 
 	header      *headers      = fck_set_new(header, arena, 512);
 	compilation *compilations = fck_dynarr_new(compilation, arena, 512);
-	const char  *issue        = "/Users/ruthenium/GitHub/fck-engine/api/include/fck_apis.h";
-	{
-		const char *name   = skip_until_last(issue, '/');
-		header      target = {.path = issue, .name = name};
-		fck_set_add(headers, fck_hash(name, strlen(name)), target);
-	}
-	// setup_user(arena, path, &headers, &compilations);
+	// const char  *issue        = "/Users/ruthenium/GitHub/fck-engine/fckc/include/fckc_apidef.h";
+	//{
+	//	const char *name   = skip_until_last(issue, '/');
+	//	header      target = {.path = issue, .name = name};
+	//	fck_set_add(headers, fck_hash(name, strlen(name)), target);
+	// }
+	setup_user(arena, path, &headers, &compilations);
 	//   setup_system(arena, system, &headers);
 
 	struct gen_database *gendb = gen_database_new(kll->system);
@@ -2225,7 +2225,7 @@ int main(int argc, char **argv)
 	}
 	// return 0;
 
-	const gen_entry *entry = gen_database_get_from_cstring(gendb, "fck_apis.h");
+	const gen_entry *entry = gen_database_get_from_cstring(gendb, "fckc_apidef.h");
 	if (entry)
 	{
 		gen_parse_v2(gendb, entry);

@@ -14,7 +14,12 @@
             ],
             "stopAtEntry": false,
             "cwd": "${command:cmake.buildDirectory}",
-            "environment": [],
+            "environment": [
+                {
+                    "name": "ASAN_OPTIONS",
+                    "value": "halt_on_error=1:symbolize=1"
+                },
+            ],
             "externalConsole": false,
             "MIMode": "lldb"
         },

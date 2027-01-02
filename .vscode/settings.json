@@ -11,7 +11,7 @@
     "editor.useTabStops": true,
     "editor.formatOnSaveMode": "file",
     "editor.defaultFormatter": "llvm-vs-code-extensions.vscode-clangd",
-    "cmake.buildTask": true,
+    "cmake.buildTask": false,
     "cmake.clearOutputBeforeBuild": true,
     "cmake.configureOnOpen": true,
     "cmake.options.statusBarVisibility": "compact",
@@ -23,7 +23,7 @@
             "statusBarVisibility": "hidden"
         },
         "buildTarget": {
-            "statusBarVisibility": "hidden"
+            "statusBarVisibility": "visible"
         },
         "workflow": {
             "statusBarVisibility": "hidden"

@@ -1,6 +1,6 @@
-#include <fckc_inttypes.h>
 
 #include <assert.h>
+#include <fckc_inttypes.h>
 
 #define fck_assert assert
 

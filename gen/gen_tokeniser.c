@@ -99,6 +99,19 @@ static int fck_isdigit(char c)
 	return chartype_none;
 }
 
+static int fck_isspace(char c)
+{
+	if (c == ' ')
+	{
+		return chartype_space;
+	}
+	if (c >= '\t' && c <= '\r')
+	{
+		return chartype_space;
+	}
+	return chartype_none;
+}
+
 // Renaming these function macro defines would be golden
 #define source_text_state_transition_to(condition, state, target)                                                                          \
 	case (condition): (state) = (target); break
@@ -334,7 +347,8 @@ static token_object token_create_invalid(const source_text *text)
 
 static token_object token_create_common(const source_text *text, token_common_type type)
 {
-	fck_assert(type < token_common_count);
+	// TODO: Make it nice and safe, the common token type allows traits on it!
+	// fck_assert(type < token_common_count);
 
 	const token_object result = {
 		.category = token_category_common,
@@ -731,6 +745,7 @@ void tokens_print(token_soa *soa)
 			}
 			if (tok->type == token_punctuator_single_semicolon)
 			{
+				printf("%.*s ", to_int(raw->len), cstr);
 				printf("\n");
 				continue;
 			}
@@ -1214,8 +1229,13 @@ token_soa *tokenise_simd(struct kll_allocator *allocator, char *source, fckc_siz
 								}
 								else
 								{
+									token_common_type type = token_common_identifier;
+
+									// If we have anything space like RIGHT AT THE END OF AN IDENTIFIER, remember it!
+									type = fck_isspace(*(raw + len)) ? type | token_common_has_post_space : type;
+
 									// Nope, no keyword, and no.. fucking edge case so it was an identifier
-									created = token_create_common(&text, token_common_identifier);
+									created = token_create_common(&text, type);
 								}
 							}
 							token_soa_add_from_object(allocator, &result, created);
@@ -1299,15 +1319,26 @@ token_soa *tokenise_simd(struct kll_allocator *allocator, char *source, fckc_siz
 						symbol_to_token(at, &token_length, &category, &punct_type);
 
 						// Newline terminates preprocessor!
+
 						if (category == token_category_punctuator_single && punct_type == to_int(token_punctuator_single_newline))
 						{
-							hint.preprocessor    = NULL;
-							// A new-line symbol can clear directive source... so... "#\n"... YES!
-							hint.maybe_directive = NULL;
+							// This branch here terminates the preprocessor since we are done
+							// BUT, we also tokenise newlines ONLY as a hint tobe done with the directive
+							// In any other cases, we do not have and want newline
+							if (hint.preprocessor)
+							{
+								hint.preprocessor      = NULL;
+								// A new-line symbol can clear directive source... so... "#\n"... YES!
+								hint.maybe_directive   = NULL;
+								const source_text text = source_text_from_string_length(at, token_length);
+								token_soa_add_from_object(allocator, &result, token_create_any(&text, category, punct_type));
+							}
 						}
-
-						const source_text text = source_text_from_string_length(at, token_length);
-						token_soa_add_from_object(allocator, &result, token_create_any(&text, category, punct_type));
+						else
+						{
+							const source_text text = source_text_from_string_length(at, token_length);
+							token_soa_add_from_object(allocator, &result, token_create_any(&text, category, punct_type));
+						}
 
 						at = at + token_length;
 					}
@@ -1620,7 +1651,7 @@ static struct token_soa *gen_tokensise_buffer(struct kll_allocator *persistent, 
 	const fckc_size_t  count = token_soa_split_const(soa, &text, &tokens);
 	for (fckc_size_t index = 0; index < count; index++)
 	{
-		// if (token_is(tokens[index], token_category_punctuator_multi, token_punctuator_multi_hash_hash))
+		if (token_is(tokens[index], token_category_punctuator_multi, token_punctuator_multi_hash_hash))
 		{
 			const source_text *current = text + index;
 			const char        *raw     = source_text_get(current);
@@ -1640,6 +1671,12 @@ static struct token_soa *gen_tokensise_buffer(struct kll_allocator *persistent, 
 	//{
 	//	token_soa_add(persistent, &soa, &raw, &tok);
 	// }
+
+	{
+		const source_text raw = source_text_from_literal("\n");
+		const token       tok = make_token(token_category_punctuator_single, token_punctuator_single_newline);
+		token_soa_add(persistent, &soa, &raw, &tok);
+	}
 
 	return soa;
 }
@@ -1699,7 +1736,7 @@ const gen_entry *gen_tokenise_from_file(gen_database *database, const char *name
 
 		const fckc_u64    hash   = fck_hash(name, strlen(name));
 		const fckc_size_t result = fck_set_find(database->entries, hash);
-		fck_assert(result == 0);
+		// fck_assert(result == 0);
 
 		gen_entry *entry = &fck_set_at(database->entries, hash);
 		entry->hash      = hash;
@@ -1732,6 +1769,19 @@ const gen_entry *gen_database_get_from_cstring(struct gen_database *database, co
 struct token_soa *gen_tokensise(struct kll_allocator *persistent, struct kll_arena *temp, char *source, fckc_size_t len)
 {
 	token_soa *soa = gen_tokensise_buffer(persistent, temp, source, len);
+	return soa;
+}
+
+struct token_soa *gen_tokenise_encapsulate(kll_arena *arena, source_text lhs, source_text centre, source_text rhs)
+{
+	fck_assert(lhs.len != 0 && centre.len != 0 && rhs.len != 0 && "I honestly do not care if you dislike this assert");
+
+	const fckc_size_t total  = lhs.len + rhs.len + centre.len + 16;
+	char             *buffer = (char *)kll_malloc(arena, total);
+	memcpy(buffer + 0, source_text_get(&lhs), lhs.len);
+	memcpy(buffer + lhs.len, source_text_get(&centre), centre.len);
+	memcpy(buffer + lhs.len + centre.len, source_text_get(&rhs), rhs.len);
+	token_soa *soa = tokenise_simd(kll_as_allocator(arena), buffer, 1);
 	return soa;
 }
 

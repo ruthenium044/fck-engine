@@ -20,7 +20,7 @@ typedef enum token_category
 	// Yup... These names are long. Dang it
 
 	token_category_invalid = 0LLU,
-	token_category_common,
+	token_category_common, // Common is essentially a set of flag, also remove the identifier type! :) mauybe rename common to identifier
 	token_category_constant,
 	token_category_preprocessor,
 	token_category_punctuator_single,
@@ -37,6 +37,7 @@ typedef enum token_any_type
 
 #define token_to_any(value) ((token_any_type)(value))
 
+// SHOULD BE CALLED FLAG!!
 typedef enum token_common_type
 {
 	// Having category common only with identifier is a bit stupid tbh
@@ -45,6 +46,8 @@ typedef enum token_common_type
 
 	token_common_count,
 	token_common_invalid = token_common_count,
+
+	token_common_has_post_space = 1 << token_common_count,
 } token_common_type;
 
 typedef enum token_keyword_standard_type
@@ -289,6 +292,7 @@ const gen_entry     *gen_database_get_from_cstring(struct gen_database *database
 
 struct token_soa *gen_tokensise(struct kll_allocator *persistent, struct kll_arena *temp, char *source, fckc_size_t len);
 
+struct token_soa *gen_tokenise_encapsulate(struct kll_arena *arena, source_text lhs, source_text centre, source_text rhs);
 struct token_soa *gen_tokenise_glue(struct kll_arena *arena, source_text lhs, source_text rhs);
 
 int         source_text_equals(const source_text *lhs, const source_text *rhs);
@@ -312,6 +316,15 @@ static inline const char *source_text_get(const source_text *text)
 		return text->as.direct;
 	}
 	return text->as.indirect;
+}
+
+static inline int common_token_has(token tok, token_common_type common)
+{
+	if (token_of(tok, token_category_common))
+	{
+		return sht_test(tok.type, to_int(common));
+	}
+	return 0;
 }
 
 #endif // !GEN_TOKENISER_H_INCLUDED
